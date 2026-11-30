@@ -2563,7 +2563,6 @@ paths:
         `holderName`) is `409 REQUEST_ID_REUSED`. Refused for a Season not on sale or past
         `salesEndAt` as `holdSeasonSeat`. One buy attempt (`x-attempt-limit: BUY`).
       operationId: buySeasonPass
-      x-planned: '042'
       x-required-roles: [customer]
       x-attempt-limit: BUY
       requestBody:
@@ -2597,7 +2596,6 @@ paths:
         Feature 042. The signed-in customer's passes, newest first, refunded ones included, each
         with its orders and tickets. The customer is the token's subject.
       operationId: listMyPasses
-      x-planned: '042'
       x-required-roles: [customer]
       responses:
         '200':

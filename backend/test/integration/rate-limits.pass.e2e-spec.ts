@@ -93,4 +93,20 @@ describe('pass attempts and the attempt limits (042 FR-016, R5)', () => {
     // Still at the HOLD limit: the next hold is refused, though nothing else was.
     expectRefusal(await hold(c, 12), 'HOLD');
   });
+
+  it('counts each 16-event pass purchase once: three in 5 seconds pass, the 4th is 429 BUY', async () => {
+    const ga = await seasonWithSoldPass(ctx, { kind: 'ga', events: 16, sold: false });
+    const c = await customer('buys');
+    const buy = () =>
+      c
+        .post(`/seasons/${ga.seasonId}/passes`)
+        .send({ holderName: 'Rate Buyer', tierName: 'General' });
+    for (let i = 0; i < 3; i++) expect((await buy()).status).toBe(201);
+    expectRefusal(await buy(), 'BUY');
+    expect(await ctx.prisma.seasonPass.count({ where: { seasonId: ga.seasonId } })).toBe(3);
+    // Listing the passes never counts.
+    for (let i = 0; i < 12; i++) expect((await c.get('/me/passes')).status).toBe(200);
+    // A 16-event hold is still allowed: BUY and HOLD are separate allowances.
+    expect((await hold(c, 1)).status).toBe(201);
+  });
 });

@@ -15,9 +15,10 @@ import { AttemptLimit } from '../../attempt-limits/attempt-limit.decorator';
 import { CurrentPrincipal, type Principal } from '../../auth/principal';
 import { Roles } from '../../auth/roles.decorator';
 import { PassHoldInputDto } from './dto/pass-hold-input.dto';
+import { SeasonPassInputDto } from './dto/season-pass-input.dto';
 import type { PassHoldResponse } from './pass-hold-state';
 import { PassHoldsService } from './pass-holds.service';
-import { PassPurchaseService } from './pass-purchase.service';
+import { PassPurchaseService, type SeasonPassResponse } from './pass-purchase.service';
 import { SeasonMapService } from './season-map.service';
 
 /**
@@ -89,5 +90,24 @@ export class PassesController {
     @CurrentPrincipal() principal: Principal,
   ): Promise<void> {
     return this.holds.release(principal, id);
+  }
+
+  /**
+   * `buySeasonPass`: `201` for a new pass, `200` for a repeat of a confirmed `requestId`. One buy
+   * attempt however many events (R5), limited before anything else.
+   */
+  @Post('passes')
+  @Roles('customer')
+  @AttemptLimit('BUY')
+  @HttpCode(HttpStatus.CREATED)
+  async buy(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: SeasonPassInputDto,
+    @CurrentPrincipal() principal: Principal,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<SeasonPassResponse> {
+    const { status, pass } = await this.purchases.buy(principal, id, dto);
+    res.status(status);
+    return pass;
   }
 }

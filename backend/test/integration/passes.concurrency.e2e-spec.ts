@@ -86,6 +86,29 @@ describe('pass holds under concurrency (042 FR-008, SC-003, R2)', () => {
     }
   });
 
+  it('lets one customer buy only one pass at maxPassesPerCustomer 1 when two buys race', async () => {
+    for (let run = 1; run <= 5; run++) {
+      const ga = await seasonWithSoldPass(ctx, {
+        kind: 'ga',
+        events: 16,
+        sold: false,
+        maxPassesPerCustomer: 1,
+      });
+      const buy = () =>
+        c2
+          .post(`/seasons/${ga.seasonId}/passes`)
+          .send({ holderName: 'Race Buyer', tierName: 'General' });
+      const results = await Promise.all([buy(), buy()]);
+      expectNoServerError(results);
+      expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
+      expect(results.find((r) => r.status === 409)!.body.error.code).toBe('PASS_LIMIT_REACHED');
+      expect(await ctx.prisma.seasonPass.count({ where: { seasonId: ga.seasonId } })).toBe(1);
+      expect(
+        await ctx.prisma.order.count({ where: { seasonPass: { seasonId: ga.seasonId } } }),
+      ).toBe(16);
+    }
+  });
+
   /** The Season as `updateSeason` takes it, with its Lower price set to `price`. */
   async function seasonInput(f: SeasonFixture, price: string) {
     const s = await ctx.prisma.season.findUniqueOrThrow({
