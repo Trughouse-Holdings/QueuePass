@@ -25,6 +25,7 @@ import {
   closeEndedPassHolds,
   closeRunOut,
   endHolds,
+  endPassHolds,
   fromHeld,
   liveHolds,
   presaleRefusal,
@@ -327,6 +328,13 @@ export class ReservationsService {
    * time in event-id order, each in its own transaction under that event's lock.
    */
   async releaseAllMine(principal: Principal): Promise<{ released: number }> {
+    // Spec 042 research R2, R4: first the caller's live pass holds end whole, their rows locked in
+    // id order, in a transaction of their own that takes no event lock and commits before the
+    // loop (nothing may take an event lock while holding a pass hold row).
+    await this.prisma.$transaction(
+      (tx) => endPassHolds(tx, Prisma.sql`p."customerSub" = ${principal.sub}`),
+      LOCKING_TX,
+    );
     const events = await this.prisma.seatReservation.findMany({
       where: { customerSub: principal.sub, endedAt: null },
       select: { eventId: true },
@@ -339,11 +347,20 @@ export class ReservationsService {
         const { result, changes } = await this.prisma.$transaction(async (tx) => {
           const event = await lockEvent(tx, eventId);
           const freed = await closeRunOut(tx, eventId);
+          // Every live hold of the caller, single and pass, ends LOGOUT (the 2-minute wait
+          // applies, 033); only then other customers' leftovers of ended pass holds (spec 042
+          // R4), so the caller's pass seats are never ended CLOSED.
           const mine = (await liveHolds(tx, eventId)).filter(
             (h) => h.customerSub === principal.sub,
           );
           await endHolds(tx, eventId, mine, 'LOGOUT');
-          const opened = await toChanges(tx, event.layoutId, fromHeld([...freed, ...mine]), 'open');
+          const leftovers = await closeEndedPassHolds(tx, eventId);
+          const opened = await toChanges(
+            tx,
+            event.layoutId,
+            fromHeld([...freed, ...mine, ...leftovers]),
+            'open',
+          );
           return { result: mine.length, changes: await sequence(tx, eventId, opened) };
         }, LOCKING_TX);
         released += result;
