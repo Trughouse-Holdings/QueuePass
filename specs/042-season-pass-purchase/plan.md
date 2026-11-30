@@ -68,7 +68,7 @@ tickets, Season page, presale notice, My tickets entry); 3 browser tests and S11
 |---|---|---|
 | I. API only, contract first | ✅ | Every operation was declared by 041 (2.2.0); this PR makes their descriptions exact (2.2.1) with the patch committed (`contracts/openapi-2.2.1.diff`) before any code. Both Customer apps call the API only, with generated types. |
 | II. One command, reproducible | ✅ | No new service, variable or migration. |
-| III. Two PRs, reviews, citations | ✅ | This spec PR (`042-season-pass-purchase-spec`) and `042-season-pass-purchase-impl`, one independent review each, a fresh implementer; commits cite `042` and `#193`; `fixes #193` only in the implementation PR's description. |
+| III. Two PRs, reviews, citations | ✅ | This spec PR (`042-season-pass-purchase-spec`) and `042-season-pass-purchase-impl`, one independent review each, a fresh implementer; commits cite `042` and `#193`; the issue-closing keyword for #193 only in the implementation PR's description. |
 | IV. Server-authoritative, database-guaranteed | ✅ | All or nothing in one transaction; no seat sold or held twice (041's unique indexes); sums and counts under event row locks in one order (R2, R6). Client checks (name, Buy disabled) are previews. |
 | V. Sign-in, least privilege | ✅ | Pass writes `customer` only; map reads any signed-in role; `listMyPasses` and `getMyPassHold` read only the token's subject; route coverage checks roles. |
 | VI. Test-first, real database, 80% | ✅ | Every task group starts with failing tests (tasks.md): Backend integration on a real database, React and Rust unit tests, browser tests. |

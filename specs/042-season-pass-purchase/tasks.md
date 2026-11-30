@@ -6,8 +6,9 @@
 [quickstart.md](./quickstart.md) (S1–S10). 59 tasks; T001–T002 are done in the spec PR.
 
 **Issue**: [#193](https://github.com/Trughouse-Holdings/QueuePass/issues/193). The implementation
-PR's **description** says `fixes #193`. No commit message on either branch, and not the spec PR,
-may contain "fixes #193", "closes #193", or "resolves #193". Cite it as plain `#193`.
+PR's **description** closes the issue with GitHub's closing keyword ("fixes" followed by the issue
+number). No commit message on either branch, and nothing in the spec PR, may contain a closing
+keyword for the issue. Cite it as plain `#193`.
 
 **Tests**: **REQUIRED and written first** (Constitution VI). Write each task marked *(test first)*
 and see it **fail** before the task it covers. Backend tests use the real database
@@ -309,5 +310,5 @@ Expect conflicts in `customer-rust-app/core/tests/*` only with branches cut befo
   times; the Backend suite in several time zones (`scripts/test-tz.mjs`); walk quickstart S1–S10 in
   both apps by hand; CI green on the final head
 - [ ] T059 Independent review of the implementation branch (a separate session); fix its findings;
-  open the implementation PR with `fixes #193` in its description, naming T024 (041's `update`) for
+  open the implementation PR with the closing keyword for #193 in its description, naming T024 (041's `update`) for
   Nate's review
