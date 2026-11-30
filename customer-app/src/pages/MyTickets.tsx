@@ -106,6 +106,13 @@ function OrderCard({
             <dd>{o.tierName}</dd>
           </>
         )}
+        {/* Spec 042 FR-024 (SP16): the Season pass the order was bought on. */}
+        {o.seasonPass && (
+          <>
+            <dt>Season pass</dt>
+            <dd>{o.seasonPass.seasonName}</dd>
+          </>
+        )}
         {/* Spec 017 FR-004, FR-005: the holder's name, or plainly no name for older orders. */}
         <dt>Name on tickets</dt>
         <dd>{o.holderName ?? 'No name on ticket'}</dd>
