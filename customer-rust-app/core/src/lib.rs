@@ -3,7 +3,7 @@
 //! Each module is owned by one implementer session (tasks.md "Parallel sessions"): B the copied
 //! foundations, `filters`, `gallery`, `event_page`, and `load`; C `availability`, `holder_name`,
 //! `buy`, `my_tickets`, `calendar`, `live_code`, and `qr`; D `hold_queue`, `reservation`, `mine`,
-//! and `cart`.
+//! and `cart`. Spec 042 (#193, session C) adds `seasons` and `pass_hold`.
 
 pub mod api;
 pub mod auth;
@@ -22,8 +22,10 @@ pub mod load;
 pub mod mine;
 pub mod money;
 pub mod my_tickets;
+pub mod pass_hold;
 pub mod qr;
 pub mod reservation;
+pub mod seasons;
 pub mod seating;
 pub mod theme;
 pub mod time;

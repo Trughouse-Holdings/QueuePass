@@ -147,3 +147,8 @@ pub fn print_state(orders: &[MyOrder], ticket_id: &str) -> PrintState {
     }
     PrintState::NotFound
 }
+
+/// Spec 042 SP16 (FR-024): the Season an order was bought on, for its "Season pass" entry.
+pub fn season_pass_name(order: &MyOrder) -> Option<String> {
+    order.season_pass.as_ref().map(|p| p.season_name.clone())
+}
