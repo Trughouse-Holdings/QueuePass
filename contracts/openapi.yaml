@@ -2379,7 +2379,6 @@ paths:
         second and the overview every 5 seconds while the page is visible). `404` for a
         general-admission Season, one with every event cancelled, or one the caller may not see.
       operationId: getSeasonVenueMap
-      x-planned: '042'
       x-required-roles: []
       responses:
         '200':
@@ -2411,7 +2410,6 @@ paths:
         Season not cancelled (open only if open at all of them, otherwise combined as
         `getSeasonVenueMap` says) and its pass price; `eventId` and `seq` as there.
       operationId: getSeasonVenueMapSection
-      x-planned: '042'
       x-required-roles: []
       responses:
         '200':
