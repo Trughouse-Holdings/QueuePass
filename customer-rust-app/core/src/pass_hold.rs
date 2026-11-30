@@ -11,7 +11,7 @@ use serde_json::{Map, Value, json};
 
 use crate::api::client::{ApiError, SeatRef};
 use crate::api::types::{PassHold, Season, SeasonPass};
-use crate::buy::{RateLimitedAction, Waits, limited_for, refusal_message};
+use crate::buy::{RateLimitedAction, Waits, limited_for};
 use crate::format::{SeatRef as LabelRef, cents, seat_with_price, usd};
 use crate::hold_queue::ChosenSeat;
 use crate::holder_name::HolderNameField;
@@ -112,6 +112,14 @@ enum InFlight {
     Release,
 }
 
+/// The one line above the Your pass box (`say` in `use-pass-hold.ts`): a refusal's or a failed
+/// request's text, or an alert; each replaces the last, and a click or Release seat clears it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Message {
+    Text(String),
+    Alert(Alert),
+}
+
 /// SP7–SP10, SP14: the pass hold as the page shows it.
 #[derive(Clone, Debug)]
 pub struct PassBox {
@@ -121,11 +129,12 @@ pub struct PassBox {
     seconds_left: u64,
     warning: Option<&'static str>,
     warned: bool,
-    alert: Option<Alert>,
-    notice: Option<String>,
+    message: Option<Message>,
     in_flight: Option<InFlight>,
     /// When the last hold or release was answered: a read asked before it is out of date.
     last_write: f64,
+    /// A buy is in flight (or its outcome unknown): it decides the hold's end itself.
+    buying: bool,
 }
 
 impl Default for PassBox {
@@ -142,15 +151,24 @@ impl PartialEq for PassBox {
             && self.seconds_left == other.seconds_left
             && self.warning == other.warning
             && self.warned == other.warned
-            && self.alert == other.alert
-            && self.notice == other.notice
+            && self.message == other.message
             && self.in_flight == other.in_flight
             && self.last_write == other.last_write
+            && self.buying == other.buying
     }
 }
 
 fn same_seat(hold: &PassHold, section: &str, row: u64, seat: u64) -> bool {
     hold.seat.section == section && hold.seat.row.get() == row && hold.seat.seat.get() == seat
+}
+
+/// The Backend's message, or `fallback` for an answer without its envelope
+/// (`error?.error?.message ?? fallback`).
+fn text_of(error: &ApiError, fallback: impl FnOnce() -> String) -> String {
+    match error {
+        ApiError::Status(e) if e.enveloped => e.message.clone(),
+        _ => fallback(),
+    }
 }
 
 impl PassBox {
@@ -161,10 +179,10 @@ impl PassBox {
             seconds_left: 0,
             warning: None,
             warned: false,
-            alert: None,
-            notice: None,
+            message: None,
             in_flight: None,
             last_write: f64::NEG_INFINITY,
+            buying: false,
         }
     }
 
@@ -183,18 +201,45 @@ impl PassBox {
         self.warning
     }
 
+    /// The run-out or Season-changed alert, when it is the line shown.
     pub fn alert(&self) -> Option<Alert> {
-        self.alert
+        match &self.message {
+            Some(Message::Alert(a)) => Some(*a),
+            _ => None,
+        }
     }
 
-    /// A refusal's text.
+    /// A refusal's (or a failed request's) text, when it is the line shown.
     pub fn notice(&self) -> Option<&str> {
-        self.notice.as_deref()
+        match &self.message {
+            Some(Message::Text(t)) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// SP14: the line above the Your pass box (`p.banner.banner--error[role=alert]`).
+    pub fn message(&self) -> Option<String> {
+        self.message.as_ref().map(|m| match m {
+            Message::Text(t) => t.clone(),
+            Message::Alert(a) => a.text().to_string(),
+        })
     }
 
     /// A hold or release is in flight.
     pub fn busy(&self) -> bool {
         self.in_flight.is_some()
+    }
+
+    /// A buy is in flight or its outcome unknown: the countdown's end and a hold read finding the
+    /// hold gone wait for it (it is bought, or refused as run out).
+    pub fn set_buying(&mut self, on: bool) {
+        self.buying = on;
+    }
+
+    /// Drops the hold without a word, keeping the line shown (the purchase section closed: sales
+    /// ended, every event cancelled; the refusal that said so stays above its line).
+    pub fn forget(&mut self) {
+        self.empty();
     }
 
     /// The seat held, by its section's name, row and seat (SP6's match).
@@ -220,11 +265,7 @@ impl PassBox {
 
     /// Shows `hold`: the countdown starts only for a new one, never restarts while it lasts.
     fn adopt(&mut self, hold: PassHold, now: f64) {
-        let new = self
-            .hold
-            .as_ref()
-            .is_none_or(|h| h.id != hold.id || h.expires_at != hold.expires_at)
-            || self.deadline.is_none();
+        let new = self.hold.as_ref().is_none_or(|h| h.id != hold.id) || self.deadline.is_none();
         if new {
             let left = hold.seconds_left.max(0) as u64;
             self.deadline = Some(now + left as f64 * 1000.0);
@@ -233,7 +274,6 @@ impl PassBox {
             self.warning = None;
         }
         self.hold = Some(hold);
-        self.alert = None;
     }
 
     fn empty(&mut self) {
@@ -242,6 +282,18 @@ impl PassBox {
         self.warning = None;
         self.warned = false;
         self.seconds_left = 0;
+    }
+
+    /// SP10, SP14: the hold ended: run out, or ended by a change to the Season (which is then
+    /// read again); the map is read again either way.
+    fn end(&mut self, why: Alert) -> Effects {
+        self.empty();
+        self.message = Some(Message::Alert(why));
+        Effects {
+            refresh_map: true,
+            reload_season: why == Alert::SeasonChanged,
+            ..Effects::default()
+        }
     }
 
     /// SP7: a click on a seat. Returns the seat to send with `holdSeasonSeat`, or `None` when
@@ -260,7 +312,7 @@ impl PassBox {
         {
             return None;
         }
-        self.notice = None;
+        self.message = None;
         let sent = SeatRef {
             section_id: seat.section_id.clone(),
             row: seat.row,
@@ -279,88 +331,74 @@ impl PassBox {
                 None
             }
         };
-        self.last_write = now;
-        match result {
+        let label = asked.as_ref().map(ChosenSeat::label).unwrap_or_default();
+        let error = match result {
             Ok(hold) => {
+                self.last_write = now;
                 self.adopt(hold, now);
-                self.notice = None;
-                Effects {
+                self.message = None;
+                return Effects {
                     refresh_map: true,
                     ..Effects::default()
-                }
+                };
             }
-            Err(error) => {
-                if error.status().is_none_or(|s| s >= 500)
-                    && limited_for(&error).is_none()
-                    && let Some(seat) = asked
-                {
-                    // No answer: the hold may or may not have gone through; what is true is read
-                    // again (as the event page's "didn't go through").
-                    self.notice = Some(format!(
-                        "Your click on {} didn't go through. Try again.",
-                        seat.label()
-                    ));
-                    return Effects {
-                        refresh_map: true,
-                        read_hold: true,
-                        ..Effects::default()
-                    };
-                }
-                self.refused(&error)
-            }
+            Err(e) => e,
+        };
+        if matches!(error, ApiError::Unreachable) {
+            // No answer: the hold may or may not have gone through; what is true is read again.
+            self.message = Some(Message::Text(format!(
+                "Your click on {label} didn't go through. Try again."
+            )));
+            return Effects {
+                refresh_map: true,
+                read_hold: true,
+                ..Effects::default()
+            };
         }
+        self.last_write = now;
+        if let Some(seconds) = limited_for(&error) {
+            return Effects {
+                hold_wait: Some(seconds),
+                ..Effects::default()
+            };
+        }
+        self.refused(&error, || format!("{label} couldn't be held."))
     }
 
-    /// SP14: a refusal of a hold or a buy (not the buy's unknown outcome, which [`PassBuy`]
-    /// shows): the Backend's message above the box, then the map read again.
-    fn refused(&mut self, error: &ApiError) -> Effects {
-        let mut e = Effects {
-            refresh_map: true,
-            ..Effects::default()
-        };
-        if let Some(seconds) = limited_for(error) {
-            e.hold_wait = Some(seconds);
-            return e;
-        }
+    /// SP14: a refusal of a hold or a buy (not a refusal for the limit, nor the buy's unknown
+    /// outcome): the Backend's message above the box, the Season read again when it went off
+    /// sale, past its sales end or missing, then the map read again.
+    fn refused(&mut self, error: &ApiError, fallback: impl FnOnce() -> String) -> Effects {
         if error.status() == Some(401) {
             return Effects {
                 sign_in: true,
                 ..Effects::default()
             };
         }
-        match error.code() {
-            Some("RESERVATION_REQUIRED") => {
-                let expired = error
-                    .details()
-                    .and_then(|d| d.get("expired"))
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                self.empty();
-                self.notice = None;
-                if expired {
-                    self.alert = Some(Alert::RanOut);
-                } else {
-                    self.alert = Some(Alert::SeasonChanged);
-                    e.reload_season = true;
-                }
-            }
-            Some("SEASON_NOT_ON_SALE" | "SEASON_SALES_CLOSED") => {
-                self.notice = Some(refusal_message(error));
-                e.reload_season = true;
-            }
-            _ if error.status() == Some(404) => {
-                self.notice = Some(refusal_message(error));
-                e.reload_season = true;
-            }
-            _ => self.notice = Some(refusal_message(error)),
+        if error.code() == Some("RESERVATION_REQUIRED") {
+            let expired = error
+                .details()
+                .and_then(|d| d.get("expired"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            return self.end(if expired {
+                Alert::RanOut
+            } else {
+                Alert::SeasonChanged
+            });
         }
-        e
+        self.message = Some(Message::Text(text_of(error, fallback)));
+        Effects {
+            refresh_map: true,
+            reload_season: season_changed_by(error),
+            ..Effects::default()
+        }
     }
 
     /// A refusal of Buy pass (SP14), after [`PassBuy::answer`] said `Refused`.
     pub fn on_buy_refused(&mut self, error: &ApiError, now: f64) -> Effects {
         self.last_write = now;
-        self.refused(error)
+        self.refused(error, || "The purchase was refused.".into())
     }
 
     /// SP10: Release seat. `true` when `releaseSeasonSeat` is to be sent.
@@ -368,6 +406,7 @@ impl PassBox {
         if self.in_flight.is_some() || self.hold.is_none() {
             return false;
         }
+        self.message = None;
         self.in_flight = Some(InFlight::Release);
         true
     }
@@ -377,41 +416,53 @@ impl PassBox {
         if self.in_flight == Some(InFlight::Release) {
             self.in_flight = None;
         }
-        self.last_write = now;
-        match result {
+        let error = match result {
             Ok(()) => {
+                self.last_write = now;
                 self.empty();
-                self.notice = None;
-                Effects {
+                return Effects {
                     refresh_map: true,
                     ..Effects::default()
-                }
+                };
             }
-            Err(e) if e.status() == Some(401) => Effects {
+            Err(e) => e,
+        };
+        if matches!(error, ApiError::Unreachable) {
+            self.message = Some(Message::Text(
+                "Release seat didn't go through. Try again.".into(),
+            ));
+            return Effects {
+                read_hold: true,
+                ..Effects::default()
+            };
+        }
+        self.last_write = now;
+        if error.status() == Some(401) {
+            return Effects {
                 sign_in: true,
                 ..Effects::default()
-            },
-            Err(e) => {
-                self.notice = Some(refusal_message(&e));
-                Effects {
-                    refresh_map: true,
-                    read_hold: true,
-                    ..Effects::default()
-                }
-            }
+            };
+        }
+        self.message = Some(Message::Text(text_of(&error, || {
+            "Your seat couldn't be released.".into()
+        })));
+        Effects {
+            refresh_map: true,
+            ..Effects::default()
         }
     }
 
     /// SP10: `getMyPassHold`'s answer to a read asked at `asked`: `200` restores the box; `404`
     /// empties it, and if it showed a hold with time left, the Season changed: the alert, and the
-    /// Season read again. A read asked before the last hold or release is out of date.
+    /// Season read again. A read asked before the last hold or release, or answered while one is
+    /// in flight, is out of date; a buy in flight decides the hold's end itself.
     pub fn on_my_hold(
         &mut self,
         result: Result<PassHold, ApiError>,
         asked: f64,
         now: f64,
     ) -> Effects {
-        if asked < self.last_write {
+        if asked < self.last_write || self.in_flight.is_some() {
             return Effects::default();
         }
         match result {
@@ -420,7 +471,7 @@ impl PassBox {
                 Effects::default()
             }
             Err(e) if e.status() == Some(404) => {
-                if self.hold.is_none() {
+                if self.hold.is_none() || self.buying {
                     return Effects::default();
                 }
                 let left = self.deadline.map_or(0.0, |d| d - now);
@@ -429,19 +480,14 @@ impl PassBox {
                     self.deadline = Some(now);
                     return Effects::default();
                 }
-                self.empty();
-                self.alert = Some(Alert::SeasonChanged);
-                Effects {
-                    refresh_map: true,
-                    reload_season: true,
-                    ..Effects::default()
-                }
+                self.end(Alert::SeasonChanged)
             }
             Err(_) => Effects::default(),
         }
     }
 
-    /// SP8, SP10: one tick: the countdown, a single 1-minute warning, and the run-out.
+    /// SP8, SP10: one tick: the countdown, a single 1-minute warning, and the run-out (not while
+    /// a buy is in flight: it decides itself).
     pub fn tick(&mut self, now: f64) -> Effects {
         let (Some(_), Some(deadline)) = (&self.hold, self.deadline) else {
             return Effects::default();
@@ -452,14 +498,8 @@ impl PassBox {
             self.warned = true;
             self.warning = Some(ONE_MINUTE_LEFT);
         }
-        if left == 0 {
-            self.empty();
-            self.notice = None;
-            self.alert = Some(Alert::RanOut);
-            return Effects {
-                refresh_map: true,
-                ..Effects::default()
-            };
+        if left == 0 && !self.buying {
+            return self.end(Alert::RanOut);
         }
         Effects::default()
     }
@@ -495,6 +535,16 @@ impl PassBox {
             disabled: Some(state != SeatState::Open || hold_waiting),
         }
     }
+}
+
+/// SP14: refusals after which the page reads the Season again: `404`, `SEASON_NOT_ON_SALE`,
+/// `SEASON_SALES_CLOSED` (`seasonChangedBy`).
+pub fn season_changed_by(error: &ApiError) -> bool {
+    error.status() == Some(404)
+        || matches!(
+            error.code(),
+            Some("SEASON_NOT_ON_SALE" | "SEASON_SALES_CLOSED")
+        )
 }
 
 /// SP12: `buySeasonPass`' body, `{ holderName, tierName?, requestId }`; the name as typed.
@@ -698,7 +748,7 @@ pub fn buy_button_text(buy: &PassBuy) -> &'static str {
 pub struct Confirmation {
     pub season_name: String,
     /// The seat (F6, with its level) or "Ticket type: {tierName}".
-    pub seat_or_type: String,
+    pub seat_or_type: Option<String>,
     /// "Name on tickets: {holderName}".
     pub holder: String,
     /// "Total: {totalPrice}".
@@ -723,6 +773,7 @@ pub fn confirmation(pass: &SeasonPass, season: &Season, shown_price: Option<&str
         (None, Some(tier)) => format!("Ticket type: {tier}"),
         (None, None) => String::new(),
     };
+    let seat_or_type = Some(seat_or_type).filter(|t| !t.is_empty());
     let total = pass.total_price.as_str();
     let price_changed = shown_price
         .filter(|shown| cents(shown) != cents(total))
@@ -731,12 +782,22 @@ pub fn confirmation(pass: &SeasonPass, season: &Season, shown_price: Option<&str
         .orders
         .iter()
         .map(|o| {
-            let event = season.events.iter().find(|e| e.id == o.event_id);
-            let name = event.map(|e| e.name.clone()).unwrap_or_default();
-            let start = event
-                .map(|e| format_event_time(e.starts_at, &zone))
-                .unwrap_or_default();
-            format!("{name} \u{b7} {start} \u{b7} {}", usd(&o.total_price))
+            // The ticket's own price, else the order's; an event not in the Season read is
+            // named plainly, without a time.
+            let price = o
+                .tickets
+                .first()
+                .map_or(o.total_price.as_str(), |t| t.price.as_str());
+            let mut parts = Vec::new();
+            match season.events.iter().find(|e| e.id == o.event_id) {
+                Some(e) => {
+                    parts.push(e.name.clone());
+                    parts.push(format_event_time(e.starts_at, &zone));
+                }
+                None => parts.push("Event".to_string()),
+            }
+            parts.push(usd(price));
+            parts.join(" \u{b7} ")
         })
         .collect();
     Confirmation {

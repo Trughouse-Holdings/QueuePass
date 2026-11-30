@@ -34,7 +34,9 @@ use crate::{
     components::{
         AppLink, ServiceUnreachable,
         pass_confirmation::PassConfirmation,
-        season_pass_box::{Bought, GeneralPassForm, PassState, PassWait, SeasonPassBox},
+        season_pass_box::{
+            Bought, GeneralPassForm, PassAlert, PassState, PassWait, RateLimitRegion, SeasonPassBox,
+        },
     },
     poll::use_poll,
     util::now_ms,
@@ -157,6 +159,9 @@ fn shown(
             })
             .collect_view()
     };
+    // SP14: the purchase's state, with the alert line, kept here so the alert stays when the
+    // purchase section changes state (sales ended).
+    let state = PassState::new(season, bought, reload);
     let purchase_section = move || {
         if let Some(b) = bought.get() {
             let s = season.get_untracked()?;
@@ -167,15 +172,22 @@ fn shown(
         }
         let kind = shown_purchase.get()?;
         let body = match kind {
-            Purchase::Closed(text) => view! { <p class="note">{text}</p> }.into_any(),
-            Purchase::Seated => {
-                let state = PassState::new(season, bought, reload);
-                view! { <SeatedPurchase state/> }.into_any()
+            Purchase::Closed(text) => {
+                // No purchase now: a hold left is no longer shown or counted down.
+                state.pass.update(|p| p.forget());
+                view! {
+                    <PassAlert state/>
+                    <p class="note">{text}</p>
+                }
+                .into_any()
             }
-            Purchase::General => {
-                let state = PassState::new(season, bought, reload);
-                view! { <GeneralPassForm state/> }.into_any()
+            Purchase::Seated => view! { <SeatedPurchase state/> }.into_any(),
+            Purchase::General => view! {
+                <RateLimitRegion state/>
+                <PassAlert state/>
+                <GeneralPassForm state/>
             }
+            .into_any(),
         };
         Some(
             view! {
@@ -327,6 +339,7 @@ fn SeatedPurchase(state: PassState) -> impl IntoView {
         }),
         read_hold,
     );
+    on_cleanup(move || state.clear_hooks());
 
     let hold_waiting = move || {
         state.waits.with(|w| {
@@ -422,9 +435,11 @@ fn SeatedPurchase(state: PassState) -> impl IntoView {
         .into_any()
     };
     view! {
+        <RateLimitRegion state/>
         <p>{CHOOSE_ONE_SEAT}</p>
         <PassWait state kind=customer_rust_core::buy::RateLimitedAction::Hold/>
         {map_view}
+        <PassAlert state/>
         <SeasonPassBox state/>
     }
 }

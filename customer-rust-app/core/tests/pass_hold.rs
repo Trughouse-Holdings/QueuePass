@@ -201,10 +201,61 @@ fn the_countdown_warns_once_at_one_minute_and_runs_out() {
     assert_eq!(Alert::RanOut.text(), RAN_OUT);
     // Only once.
     assert_eq!(b.tick(301_000.0), Effects::default());
-    // The alert shows until the next hold.
+    // The alert shows until the next hold is asked for (`say(null)` on a click).
     b.click(chosen(3, 9), SeatState::Open, false);
-    assert_eq!(b.alert(), Some(Alert::RanOut));
+    assert_eq!(b.alert(), None);
     b.on_hold(Ok(hold(H2, 3, 9, 300)), 310_000.0);
+    assert_eq!(b.alert(), None);
+}
+
+#[test]
+fn a_buy_in_flight_decides_the_end_itself() {
+    let mut b = holding();
+    b.set_buying(true);
+    // At 0 the countdown shows 0:00 but nothing ends while the buy is answered.
+    assert_eq!(b.tick(300_000.0), Effects::default());
+    assert_eq!(b.seconds_left(), 0);
+    assert!(b.is_held("A", 3, 7));
+    // A hold read finding it gone changes nothing either.
+    assert_eq!(
+        b.on_my_hold(Err(not_found()), 300_100.0, 300_200.0),
+        Effects::default()
+    );
+    b.set_buying(false);
+    b.tick(300_250.0);
+    assert_eq!(b.alert(), Some(Alert::RanOut));
+}
+
+#[test]
+fn one_message_at_a_time_and_forget_drops_the_hold_quietly() {
+    let mut b = holding();
+    b.click(chosen(3, 8), SeatState::Open, false);
+    b.on_hold(
+        Err(refusal(409, "SEAT_TAKEN", "Taken.", json!({}))),
+        1_000.0,
+    );
+    assert_eq!(b.notice(), Some("Taken."));
+    assert_eq!(b.message().as_deref(), Some("Taken."));
+    // The admin-ended alert replaces it.
+    b.on_my_hold(Err(not_found()), 2_000.0, 2_100.0);
+    assert_eq!(b.notice(), None);
+    assert_eq!(b.message().as_deref(), Some(SEASON_CHANGED));
+    let mut b = holding();
+    b.forget();
+    assert_eq!(b.box_lines(), None);
+    assert_eq!(b.message(), None);
+    assert_eq!(b.tick(400_000.0), Effects::default());
+}
+
+#[test]
+fn a_read_while_a_hold_or_release_is_in_flight_is_ignored() {
+    let mut b = holding();
+    b.click(chosen(3, 8), SeatState::Open, false);
+    assert_eq!(
+        b.on_my_hold(Err(not_found()), 5_000.0, 5_100.0),
+        Effects::default()
+    );
+    assert!(b.is_held("A", 3, 7));
     assert_eq!(b.alert(), None);
 }
 
@@ -301,11 +352,11 @@ fn release_empties_the_box_and_refreshes_the_map() {
 }
 
 #[test]
-fn a_refused_release_says_why_and_reads_the_hold_again() {
+fn a_refused_release_says_why_and_refreshes_the_map() {
     let mut b = holding();
     b.release();
     let e = b.on_release(Err(refusal(409, "X", "Nope.", json!({}))), 1_000.0);
-    assert!(e.read_hold);
+    assert!(!e.read_hold);
     assert!(e.refresh_map);
     assert_eq!(b.notice(), Some("Nope."));
     let e = {
@@ -377,6 +428,8 @@ fn a_hold_refused_for_the_limit_starts_the_hold_wait() {
         0.0,
     );
     assert_eq!(e.hold_wait, Some(3));
+    // Nothing to refresh: the HOLD wait shows above the map.
+    assert!(!e.refresh_map);
     assert_eq!(b.notice(), None);
 }
 
@@ -643,7 +696,44 @@ fn other_buy_refusals_show_the_backends_message() {
         enveloped: false,
     });
     b.on_buy_refused(&raw, 1_000.0);
-    assert_eq!(b.notice(), Some("The request was refused."));
+    assert_eq!(b.notice(), Some("The purchase was refused."));
+}
+
+#[test]
+fn refusals_without_the_envelope_say_what_was_refused() {
+    let raw = ApiError::Status(StatusError {
+        status: 502,
+        code: "VALIDATION_FAILED".into(),
+        message: "Request failed with status 502.".into(),
+        details: None,
+        enveloped: false,
+    });
+    let mut raw4 = raw.clone();
+    if let ApiError::Status(s) = &mut raw4 {
+        s.status = 400;
+    }
+    let mut b = holding();
+    b.click(chosen(3, 8), SeatState::Open, false);
+    b.on_hold(Err(raw4.clone()), 1_000.0);
+    assert_eq!(
+        b.notice(),
+        Some("Section A, Row R3, Seat 8 couldn't be held.")
+    );
+    b.release();
+    let e = b.on_release(Err(raw4), 2_000.0);
+    assert!(e.refresh_map);
+    assert_eq!(b.notice(), Some("Your seat couldn't be released."));
+    // No answer to a release: it is said, and the hold read again.
+    b.release();
+    assert_eq!(b.message(), None);
+    let e = b.on_release(Err(ApiError::Unreachable), 3_000.0);
+    assert!(e.read_hold);
+    assert!(!e.refresh_map);
+    assert_eq!(
+        b.notice(),
+        Some("Release seat didn't go through. Try again.")
+    );
+    let _ = raw;
 }
 
 // --- SP13: Pass bought ---
@@ -676,7 +766,10 @@ fn season() -> Season {
 fn the_confirmation_lists_each_events_ticket() {
     let c = confirmation(&pass("640.00"), &season(), Some("640.00"));
     assert_eq!(c.season_name, "Cardinals 2026\u{2013}27");
-    assert_eq!(c.seat_or_type, "Section A, Row R3, Seat 7, Lower");
+    assert_eq!(
+        c.seat_or_type.as_deref(),
+        Some("Section A, Row R3, Seat 7, Lower")
+    );
     assert_eq!(c.holder, "Name on tickets: Jordan Lee");
     assert_eq!(c.total, "Total: $640.00");
     assert_eq!(c.price_changed, None);
@@ -710,7 +803,7 @@ fn a_general_admission_confirmation_names_the_ticket_type() {
     p["tierName"] = json!("General");
     let p: SeasonPass = serde_json::from_value(p).unwrap();
     let c = confirmation(&p, &season(), None);
-    assert_eq!(c.seat_or_type, "Ticket type: General");
+    assert_eq!(c.seat_or_type.as_deref(), Some("Ticket type: General"));
 }
 
 #[test]
@@ -744,4 +837,14 @@ fn a_failed_read_backs_off_from_1_second_doubling_to_10() {
     assert_eq!(p.next_delay(), 2_000);
     p.ok();
     assert_eq!(p.next_delay(), 1_000);
+}
+
+#[test]
+fn a_confirmation_line_uses_the_tickets_price_and_names_an_unknown_event_plainly() {
+    let mut p = pass_json("640.00");
+    p["orders"][0]["eventId"] = json!("00000000-0000-4000-8000-000000000009");
+    p["orders"][0]["tickets"][0]["price"] = json!("213.30");
+    let p: SeasonPass = serde_json::from_value(p).unwrap();
+    let c = confirmation(&p, &season(), None);
+    assert_eq!(c.lines[0], "Event \u{b7} $213.30");
 }

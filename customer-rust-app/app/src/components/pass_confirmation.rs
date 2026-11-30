@@ -19,10 +19,10 @@ pub fn PassConfirmation(
 ) -> impl IntoView {
     let c = confirmation(&pass, &season, shown_price.as_deref());
     view! {
-        <section aria-label="Pass bought">
+        <section class="card card--padded" aria-label="Pass bought">
             <h2>"Pass bought"</h2>
             <p>{c.season_name}</p>
-            <p>{c.seat_or_type}</p>
+            {c.seat_or_type.map(|t| view! { <p>{t}</p> })}
             <p>{c.holder}</p>
             <p>{c.total}</p>
             {c.price_changed.map(|text| view! { <p class="note">{text}</p> })}
