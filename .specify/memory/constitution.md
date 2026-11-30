@@ -1,14 +1,15 @@
 <!--
 Sync Impact Report (replaced, not stacked, by the next amendment)
-Version: 3.12.0 -> 3.12.1 (PATCH): roadmap reservations only.
-Problem: issues #192 and #193. The Season Pass proposal (Nate and Mahdi) splits season passes into
-  an admin spec and a customer spec built in parallel on one shared contract. Spec 041's spec PR
-  carries that contract and marks the customer operations `x-planned: '042'`, so both numbers are
-  reserved together.
+Version: 3.12.1 -> 3.12.2 (PATCH): roadmap wording only.
+Problem: issue #193. Mahdi decided the customer-side questions of the Season Pass proposal on
+  2026-11-30 (comment on #193): a pass is bought from the Season page, not the cart; My tickets
+  labels each pass ticket "Season pass" under its own event; Seasons without a sport appear in an
+  "Other" group. Row 042 did not say so, and did not mention general-admission passes or the pass
+  hold's lifecycle; its dependencies lacked `006` (idempotent orders) and `020` (venue time zones).
 Changed:
-  - Roadmap: rows 041-season-setup and 042-season-pass-purchase; the next free number is 043.
-Why PATCH: reservations only; nothing that is required changes.
-Impact: specs 041 (#192) and 042 (#193). Templates: none need updating.
+  - Roadmap: row 042-season-pass-purchase's scope text. The next free number stays 043.
+Why PATCH: wording of a reserved row; nothing that is required changes.
+Impact: spec 042 (#193). Templates: none need updating.
 -->
 
 # QueuePass Constitution
@@ -408,7 +409,7 @@ number is a pull request against this table. The next free number is `043`.
 | `039-layout-editor` | The Admin app's layout editor: a block generator for sections of rows and seats, drag and rotate sections, paint price levels by section, row or seat, duplicate and edit layouts nobody has bought from | `038` |
 | `040-rust-customer-app` | A second Customer app written in Rust (`customer-rust-app/`, port 5177) running beside the unchanged Customer app, against the same API and data; it signs in to the Customer app's realm through its own client `customer-rust-app`, so customers are the same accounts with the same orders, tickets, and holds in both, and the two Customer apps share one sign-in session (Principle V's exception); red on every screen, its sign-in included, with the Rust Admin app's red, and named "QueuePass Tickets (Rust)"; otherwise the same screens and layout as the Customer app, and every behaviour of the Customer app on `main` when its implementation PR opens (seat maps, holds and the cart, selling until the end, past events, My tickets, live entry codes, calendar files), checked item by item; every Customer browser journey runs against both; no API change (#175) | `001`, `003`, `004`, `005`, `006`, `007`, `008`, `012`, `013`, `014`, `015`, `016`, `017`, `018`, `019`, `020`, `021`, `025`, `026`, `027`, `028`, `029`, `030`, `032`, `033`, `034`, `036`, `037`, `038`, `039` |
 | `041-season-setup` | Admins group upcoming events at one venue, on one layout or general admission, into a Season (name, optional sport from a fixed list and team, sales end, optional presale end, passes per customer), price it per level or ticket type name, put it on sale, edit it (events locked after the first pass sale), delete a draft, and cancel it, refunding every pass in one step; an event in a Season keeps its layout, seating kind and priced ticket type names; while a Season's presale runs its events sell only passes; the sales report and attendee list (and their exports) mark pass sales; both Admin apps; one demo Season; the shared contract for 041 and 042 (data model, migration, API, test fixture) in its spec PR (#192) | `004`, `005`, `016`, `017`, `020`, `023`, `029`, `031`, `035`, `037`, `038` |
-| `042-season-pass-purchase` | Customers find Seasons on sale in a Season tickets sub-tab of Events, grouped by sport and team, see a Season's events and its seat map (a seat open only if open at every event), hold one seat at every event under one 5-minute timer (all or nothing), enter the name on tickets, and buy the pass: one order and ticket per event, the pass price split evenly, each ticket scanning like any other; single-ticket holds and orders refused during a Season's presale; both Customer apps (#193) | `015`, `016`, `017`, `018`, `026`, `033`, `038`, `040`, `041` |
+| `042-season-pass-purchase` | Customers find Seasons on sale in a Season tickets sub-tab of Events, grouped by sport and team (Seasons without a sport last, under Other), see a Season's events and its seat map (a seat open only if open at every event), hold one seat at every event under one 5-minute timer (all or nothing), enter the name on tickets, and buy the pass from the Season page, not the cart: one order and ticket per event, the pass price split evenly, each ticket shown under its own event in My tickets labelled "Season pass" and scanning like any other; a general-admission Season sells a ticket type name instead of a seat, with no hold; a pass hold ends whole (bought, released, run out, logout, an event or the Season cancelled, the Season's events, layout or prices changed); single-ticket holds and orders refused during a Season's presale; both Customer apps (#193) | `006`, `015`, `016`, `017`, `018`, `020`, `026`, `033`, `038`, `040`, `041` |
 
 A change to the shared surface (`.specify/memory/constitution.md`, `contracts/openapi.yaml`,
 `backend/prisma/`, `packages/shared/`, `docker-compose.yml`, `.env.example`, `.github/workflows/`,
@@ -462,4 +463,4 @@ name the replacement control or accept the risk explicitly.
 (Principle VIII) MUST be reviewed when the feature that closes them is specified. A deferral that
 outlives its closing feature MUST be escalated rather than silently carried forward.
 
-**Version**: 3.12.1 | **Ratified**: 2026-09-20 | **Last Amended**: 2026-11-27
+**Version**: 3.12.2 | **Ratified**: 2026-09-20 | **Last Amended**: 2026-11-30
