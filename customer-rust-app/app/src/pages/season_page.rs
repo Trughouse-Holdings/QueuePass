@@ -106,7 +106,9 @@ pub fn SeasonPage() -> impl IntoView {
     let kind = Memo::new(move |_| state.with(PageState::of));
     let shown_purchase = Memo::new(move |_| season.with(|s| s.as_ref().map(purchase)));
     // R10: a general-admission Season is read again every 5 seconds, so its prices stay current.
-    let ga_open = Signal::derive(move || shown_purchase.get() == Some(Purchase::General));
+    let ga_open = Signal::derive(move || {
+        shown_purchase.get() == Some(Purchase::General) && bought.with(Option::is_none)
+    });
     let _ = use_poll(
         read,
         SEASON_EVERY_MS,
