@@ -227,8 +227,10 @@ Within a session, `[P]` marks tasks on different files that can run side by side
   back-off after a failure, re-read after an action (SP6)
 - [ ] T033 `customer-app/src/pages/SeasonPage.tsx`, `use-season-map.ts` to pass T032
 - [ ] T034 *(test first)* `customer-app/test/pass-box.test.tsx`: SP7–SP14: click holds, click another
-  replaces, one request at a time, the held seat drawn as "Your seat", the countdown and the 1-minute
-  warning, restore on load, Release seat, the run-out alert, Buy pass disabled with the needs-name
+  replaces, one request at a time, the held seat drawn in the map's `mine` state ("held by you"), the
+  countdown and the 1-minute warning, restore on load, the 5-second `getMyPassHold` read and, when
+  it finds the hold gone with time left, the "Your hold ended because the Season changed" alert and
+  the Season read again (SP10), Release seat, the run-out alert, Buy pass disabled with the needs-name
   line and `aria-describedby` until a valid name, the buy with one `requestId` and retries, the
   unknown outcome, Pass bought, each refusal of SP14 (texts, reloads, waits), general admission
   (SP11)
@@ -259,7 +261,8 @@ Expect conflicts in `customer-rust-app/core/tests/*` only with branches cut befo
   (typed from the contract, as the other ops) to pass T041
 - [ ] T043 [P] *(test first)* `customer-rust-app/core/tests/pass_hold.rs`: the hold state machine of
   SP7–SP14 (click, replace, in flight, restore, release, run out, refusal → text and action), the Buy
-  enable rule and needs-name line, the polling schedule and back-off (SP6), the countdown and warning
+  enable rule and needs-name line, the polling schedule and back-off (SP6), the 5-second hold read and the admin-ended alert with the
+  Season reload (SP10), the countdown and warning
 - [ ] T044 `customer-rust-app/core/src/pass_hold.rs` to pass T043
 - [ ] T045 `customer-rust-app/app/src/routes.rs` (`events/seasons` and `events/seasons/:id` declared
   before `events/:id`), `components/events_tabs.rs`, `pages/event_list.rs` (tabs),
@@ -310,5 +313,5 @@ Expect conflicts in `customer-rust-app/core/tests/*` only with branches cut befo
   times; the Backend suite in several time zones (`scripts/test-tz.mjs`); walk quickstart S1–S10 in
   both apps by hand; CI green on the final head
 - [ ] T059 Independent review of the implementation branch (a separate session); fix its findings;
-  open the implementation PR with the closing keyword for #193 in its description, naming T024 (041's `update`) for
+  open the implementation PR with the closing keyword for #193 in its description, naming T024 (041's `update` and `cancel`) for
   Nate's review
