@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import type { ErrorEnvelope } from '@queuepass/shared';
 import {
   SectionsList,
   ServiceUnreachable,
@@ -8,9 +9,13 @@ import {
   type MapSeat,
   type SeatView,
 } from '@queuepass/shared/web';
+import { WaitMessage } from '../components/GetTickets';
+import { PassConfirmation, type SeasonPass } from '../components/PassConfirmation';
+import { GaPassBox, SeasonPassBox, type BuyHandlers } from '../components/SeasonPassBox';
 import { when } from '../format';
 import { liveEvents, passPrice, sportName, type Season } from '../season-groups';
-import { usePassHold, type PassHold } from '../use-pass-hold';
+import { useWaits, type WaitsApi } from '../use-buy';
+import { isHeldSeat, seasonChangedBy, usePassHold } from '../use-pass-hold';
 import { usePoll, useSeasonMap, OVERVIEW_EVERY_MS } from '../use-season-map';
 
 type SeasonLoad =
@@ -68,18 +73,27 @@ function useSeason(id: string) {
 /**
  * Spec 042 US2 (FR-003 to FR-005; parity SP4, SP5, SL15): one Season: its details, its events,
  * and the purchase section, which offers the map and the Your pass box (seated) or the ticket
- * types (general admission) while pass sales are open, and says why not otherwise.
+ * types (general admission) while pass sales are open, and says why not otherwise. Once a pass is
+ * bought, Pass bought replaces the purchase section (SP13, SL16).
  */
 export function SeasonPage() {
   const { id = '' } = useParams();
   const { state, reload } = useSeason(id);
+  // SP14: the alert above the Your pass box (a refusal, the run-out, a hold ended), kept here so
+  // it stays when the purchase section changes state (sales ended).
+  const [alert, setAlert] = useState<string | null>(null);
+  const [bought, setBought] = useState<{ pass: SeasonPass; shownPrice: string } | null>(null);
   const s = state.kind === 'ok' ? state.season : null;
   const seated = s !== null && s.layoutId !== null;
   const everyCancelled = s !== null && liveEvents(s).length === 0;
-  const buying = s !== null && s.salesOpen && !everyCancelled;
+  const buying = s !== null && s.salesOpen && !everyCancelled && bought === null;
   // R10: a general-admission Season is read again every 5 seconds, so its prices stay current.
   usePoll(reload, OVERVIEW_EVERY_MS, buying && !seated, `season:${id}`, false);
   const reloadSeason = useCallback(() => void reload(), [reload]);
+  const onBought = useCallback((pass: SeasonPass, shownPrice: string) => {
+    setAlert(null);
+    setBought({ pass, shownPrice });
+  }, []);
 
   if (state.kind === 'loading') return <p className="loading">Loading…</p>;
   if (state.kind === 'unreachable') return <ServiceUnreachable />;
@@ -97,6 +111,18 @@ export function SeasonPage() {
     s.singleSalesOpenAt !== null && Date.parse(s.singleSalesOpenAt) > Date.now()
       ? s.singleSalesOpenAt
       : null;
+  const alertLine = alert && (
+    <p role="alert" className="banner banner--error">
+      {alert}
+    </p>
+  );
+  const purchase: PurchaseProps = {
+    season: s,
+    alert: alertLine,
+    say: setAlert,
+    onSeasonChanged: reloadSeason,
+    onBought,
+  };
   return (
     <section>
       <h1 className="page-title">{s.name}</h1>
@@ -135,52 +161,116 @@ export function SeasonPage() {
           </li>
         ))}
       </ul>
-      <section className="card card--padded" aria-labelledby="buy-pass-heading">
-        <h2 id="buy-pass-heading">Buy a season pass</h2>
-        {everyCancelled ? (
-          <p className="note">Every event of this Season has been cancelled.</p>
-        ) : !s.salesOpen ? (
-          <p className="note">{`Pass sales ended ${when(s.salesEndAt, s.timeZone)}.`}</p>
-        ) : seated ? (
-          <SeatedPurchase season={s} onSeasonChanged={reloadSeason} />
-        ) : null}
-      </section>
+      {bought ? (
+        <PassConfirmation pass={bought.pass} season={s} shownPrice={bought.shownPrice} />
+      ) : (
+        <section className="card card--padded" aria-labelledby="buy-pass-heading">
+          <h2 id="buy-pass-heading">Buy a season pass</h2>
+          {everyCancelled ? (
+            <>
+              {alertLine}
+              <p className="note">Every event of this Season has been cancelled.</p>
+            </>
+          ) : !s.salesOpen ? (
+            <>
+              {alertLine}
+              <p className="note">{`Pass sales ended ${when(s.salesEndAt, s.timeZone)}.`}</p>
+            </>
+          ) : seated ? (
+            <SeatedPurchase {...purchase} />
+          ) : (
+            <GaPurchase {...purchase} />
+          )}
+        </section>
+      )}
       <Link to="/events/seasons">All season tickets</Link>
     </section>
   );
 }
 
-/** SP6: whether a map seat is the held one, matched by section name, row and seat (R11). */
-const isHeld = (hold: PassHold | null, seat: MapSeat): boolean =>
-  hold !== null &&
-  hold.seat.section === seat.section &&
-  hold.seat.row === seat.row &&
-  hold.seat.seat === seat.seat;
+interface PurchaseProps {
+  season: Season;
+  /** SP14: the alert, shown above the Your pass box (or the ticket types). */
+  alert: ReactNode;
+  say(text: string | null): void;
+  onSeasonChanged(): void;
+  onBought: BuyHandlers['onBought'];
+}
 
 /**
- * Spec 042 FR-004, FR-020 (parity SP5–SP10): a seated Season's purchase: the line, the venue map
- * fed by the Season's map (SP6), and the Your pass box.
+ * Spec 026 FR-013 (independent review M2, M3): the one live region for refusals for the limit,
+ * as on the event page and in the cart.
  */
-function SeatedPurchase({ season, onSeasonChanged }: { season: Season; onSeasonChanged(): void }) {
+function RateLimitRegion({ waits }: { waits: WaitsApi }) {
+  return (
+    <p
+      className="visually-hidden"
+      aria-live="assertive"
+      aria-atomic="true"
+      data-announces="rate-limit"
+    >
+      {waits.announcement}
+    </p>
+  );
+}
+
+/**
+ * SP14: a buy refused. The Backend's message as the alert; a Season gone off sale, past its sales
+ * end or not found is read again (SP4 and SP5 then show why).
+ */
+function buyRefused(
+  status: number,
+  error: ErrorEnvelope | undefined,
+  { say, onSeasonChanged }: Pick<PurchaseProps, 'say' | 'onSeasonChanged'>,
+): void {
+  say(error?.error?.message ?? 'The purchase was refused.');
+  if (seasonChangedBy(status, error?.error)) onSeasonChanged();
+}
+
+/**
+ * Spec 042 FR-004, FR-020 to FR-022 (parity SP5–SP10, SP14): a seated Season's purchase: the line,
+ * the HOLD wait, the venue map fed by the Season's map (SP6), the alert, and the Your pass box.
+ */
+function SeatedPurchase({ season, alert, say, onSeasonChanged, onBought }: PurchaseProps) {
   const [openSection, setOpenSection] = useState<string | null>(null);
   const [focusSeats, setFocusSeats] = useState(0);
   const sectionsHeading = useId();
-  const pass = usePassHold(season.id);
+  const waits = useWaits();
+  const refresh = useRef<() => void>(() => undefined);
+  const pass = usePassHold(season.id, {
+    say,
+    onChanged: () => refresh.current(),
+    onSeasonChanged,
+    onLimited: (seconds) => waits.start('HOLD', seconds),
+  });
   const live = useSeasonMap(season.id, openSection, {
     onOverview: () => void pass.readHold(),
     onMissing: onSeasonChanged,
   });
+  refresh.current = live.refresh;
   const map = live.map;
   const shownSection = map?.sections.some((x) => x.sectionId === openSection) ? openSection : null;
+  const holdWait = waits.waits.HOLD;
 
+  /**
+   * SP6, SP7: the held seat in the map's `mine` state, the one being held as `holding`; only an
+   * open seat can be chosen, and none while the hold allowance is waited out.
+   */
   const seatView = (seat: MapSeat): SeatView => {
-    if (isHeld(pass.hold, seat)) return { shown: 'mine', disabled: false };
-    return { shown: seat.state, disabled: seat.state !== 'open' };
+    if (isHeldSeat(pass.hold, seat)) return { shown: 'mine', disabled: false };
+    const p = pass.pending;
+    if (p && p.sectionId === seat.sectionId && p.row === seat.row && p.seat === seat.seat) {
+      return { shown: 'holding', disabled: false };
+    }
+    return { shown: seat.state, disabled: seat.state !== 'open' || holdWait !== undefined };
   };
 
   return (
     <>
+      <RateLimitRegion waits={waits} />
       <p>Choose one seat. You get it at every event of this Season.</p>
+      {/* Spec 026 FR-011: the hold wait, directly above the seats it holds back. */}
+      {holdWait && <WaitMessage wait={holdWait} />}
       {map === null ? (
         live.failed ? (
           <p className="banner banner--error">
@@ -198,6 +288,7 @@ function SeatedPurchase({ season, onSeasonChanged }: { season: Season; onSeasonC
             section={live.section}
             onOpenSection={setOpenSection}
             seatView={seatView}
+            onSeat={(seat) => void pass.click(seat)}
             skipTo={sectionsHeading}
             focusSeats={focusSeats}
           />
@@ -212,10 +303,48 @@ function SeatedPurchase({ season, onSeasonChanged }: { season: Season; onSeasonC
           />
         </div>
       )}
-      <section className="note reservation" aria-labelledby="your-pass-heading">
-        <h3 id="your-pass-heading">Your pass</h3>
-        {pass.hold === null && <p>No seat held yet.</p>}
-      </section>
+      {alert}
+      <SeasonPassBox
+        season={season}
+        hold={pass.hold}
+        secondsLeft={pass.secondsLeft}
+        warning={pass.warning}
+        waits={waits}
+        onRelease={() => void pass.release()}
+        onBuying={pass.setBuying}
+        onBought={onBought}
+        onRefused={(status, error) => {
+          const e = error?.error;
+          if (e?.code === 'RESERVATION_REQUIRED') {
+            // SP14: nothing was bought; the hold is gone.
+            pass.end(e.details?.expired === true ? 'ran-out' : 'season-changed');
+            return;
+          }
+          buyRefused(status, error, { say, onSeasonChanged });
+          live.refresh();
+        }}
+      />
+    </>
+  );
+}
+
+/** Spec 042 FR-011 (parity SP11; research R10): a general-admission Season's purchase. */
+function GaPurchase({ season, alert, say, onSeasonChanged, onBought }: PurchaseProps) {
+  const waits = useWaits();
+  return (
+    <>
+      <RateLimitRegion waits={waits} />
+      {alert}
+      <GaPassBox
+        season={season}
+        waits={waits}
+        onBought={onBought}
+        onRefused={(status, error) => {
+          buyRefused(status, error, { say, onSeasonChanged });
+          // Its prices or what is left may have changed.
+          if (!seasonChangedBy(status, error?.error)) onSeasonChanged();
+        }}
+      />
     </>
   );
 }
