@@ -1082,6 +1082,10 @@ export interface paths {
          *     many seats it names. Over the caller's hold allowance it is refused with `429 RATE_LIMITED`
          *     (`details.action: HOLD`) before any rule above is checked: no seat is reserved, and the
          *     caller's active reservation keeps its seats and `expiresAt`.
+         *
+         *     Feature 042: refused with `409 SEASON_PRESALE` (`details.singleSalesOpenAt`) while the
+         *     event's `singleSalesOpenAt` is in the future, after `EVENT_CANCELLED` and `SALES_CLOSED`.
+         *     Acts on the caller's single-ticket reservation only; pass holds are never touched.
          */
         post: operations["reserveSeats"];
         delete?: never;
@@ -1191,6 +1195,11 @@ export interface paths {
          *     the caller's buy allowance it is refused with `429 RATE_LIMITED` (`details.action: BUY`)
          *     before any rule above is checked, so nothing is recorded and the caller's seat reservations
          *     are unchanged; a later repeat of the same `requestId` is handled as above.
+         *
+         *     Feature 042: refused with `409 SEASON_PRESALE` (`details.singleSalesOpenAt`) while the
+         *     event's `singleSalesOpenAt` is in the future, after `EVENT_CANCELLED` and `SALES_CLOSED`
+         *     (the Customer app's cart buys through this operation, so it is refused too). A seat in any
+         *     pass hold, the caller's own included, is `409 SEAT_TAKEN`.
          */
         post: operations["createOrder"];
         delete?: never;
@@ -1532,7 +1541,9 @@ export interface paths {
          *     the publish-only rules (at least 2 events, `salesEndAt` in the future) are not re-checked,
          *     so a Season whose sales have ended, or with an event cancelled, can still be renamed and
          *     repriced. Prices may change at any time; passes, orders and tickets already sold keep their
-         *     prices.
+         *     prices. Feature 042: a save that changes the Season's events, layout or any price ends
+         *     every live pass hold of the Season (no 2-minute wait; the freed seats are sent as open on
+         *     `streamSeatMap`), so a pass is never bought on a hold made under other events or prices.
          */
         put: operations["updateSeason"];
         post?: never;
@@ -1620,8 +1631,14 @@ export interface paths {
          * A seated Season's venue map, without seats
          * @description Feature 042. As `getVenueMap`, for the Season's layout, where a seat counts as open only
          *     if it is open (not sold, not held, not off sale) at every event of the Season not
-         *     cancelled, and each level's price is its pass price. `404` for a general-admission Season
-         *     or one the caller may not see.
+         *     cancelled, and each level's price is its pass price. A seat's state across those events
+         *     is `sold` if it is sold at any of them, else `reserved` if it is held at any (by anyone,
+         *     the caller included), else `offSale` if it is off sale at any, else `open`; `counts`
+         *     count seats by that state. `eventId` is the Season's earliest event not cancelled (by
+         *     `startsAt`, then id) and `seq` is `0`: no stream follows a Season's map, so clients read
+         *     it again to keep it current (feature 042's Customer apps read the open section every
+         *     second and the overview every 5 seconds while the page is visible). `404` for a
+         *     general-admission Season, one with every event cancelled, or one the caller may not see.
          */
         get: operations["getSeasonVenueMap"];
         put?: never;
@@ -1647,7 +1664,8 @@ export interface paths {
         /**
          * One section of a Season's venue map, seat by seat
          * @description Feature 042. As `getVenueMapSection`, with each seat's state across every event of the
-         *     Season not cancelled (open only if open at all of them) and its pass price.
+         *     Season not cancelled (open only if open at all of them, otherwise combined as
+         *     `getSeasonVenueMap` says) and its pass price; `eventId` and `seq` as there.
          */
         get: operations["getSeasonVenueMapSection"];
         put?: never;
@@ -1681,12 +1699,21 @@ export interface paths {
          *     Season not cancelled, under one 5-minute timer, all or nothing: one seat reservation per
          *     event (as `reserveSeats` makes, with each event's rules: on sale, not taken, not waiting),
          *     grouped by one pass hold. If the seat is not open at any event, nothing is held (`409
-         *     SEAT_TAKEN`, `SEAT_OFF_SALE` or `SEAT_COOLDOWN`, with `details.eventId`). A customer has
-         *     at most one live pass hold per Season: holding another seat replaces it. Locks the Season
-         *     row `FOR SHARE`, then its events in id order (feature 041 research R2). Refused for a
-         *     Season not on sale (`409 SEASON_NOT_ON_SALE`), at or after `salesEndAt` (`409
-         *     SEASON_SALES_CLOSED`), general admission (`400`), or over `maxPassesPerCustomer` (`409
-         *     PASS_LIMIT_REACHED`). One hold attempt (`x-attempt-limit: HOLD`), however many events.
+         *     SEAT_TAKEN`, `SEAT_OFF_SALE` or `SEAT_COOLDOWN`, with `details.eventId`); a seat in the
+         *     caller's own single-ticket reservation for any of the events counts as taken. A customer
+         *     has at most one live pass hold per Season: holding another seat replaces it in the same
+         *     request (the previous pass hold ends as released, so its seat waits 2 minutes for this
+         *     customer, as feature 033; the new one has its own 5-minute timer); if the new seat is
+         *     refused, the previous pass hold is kept unchanged. Locks the Season row `FOR SHARE`, then
+         *     every event of the Season, cancelled ones included, in id order (feature 041 research
+         *     R2). Refused for a Season not on sale (`409 SEASON_NOT_ON_SALE`), at or after
+         *     `salesEndAt` or with every event cancelled (`409 SEASON_SALES_CLOSED`), general admission
+         *     (`400`), when the caller already has `maxPassesPerCustomer` active passes of the Season
+         *     (`409 PASS_LIMIT_REACHED`, `details.limit`, `details.held`: active passes only; a live
+         *     pass hold is not counted, since there is at most one), or when an event's
+         *     `maxTicketsPerCustomer` leaves the caller no ticket, counting the pass as one ticket per
+         *     event and valid tickets only (`409 TICKET_LIMIT_REACHED`, with `details.eventId`). One
+         *     hold attempt (`x-attempt-limit: HOLD`), however many events.
          *     The pass hold's reservations do not count against an event's single-ticket reservation:
          *     a customer may have one of each per event.
          */
@@ -1738,16 +1765,20 @@ export interface paths {
          * @description Feature 042. In one transaction (the Season row `FOR SHARE`, then its events in id order):
          *     writes the `SeasonPass`, one order per event of the Season not cancelled
          *     (`Order.seasonPass` set), each with one ticket, and ends the pass hold's reservations as
-         *     bought. Seated: requires the caller's live pass hold (`409 RESERVATION_REQUIRED`).
+         *     bought. Seated: requires the caller's live pass hold, with a live reservation at every
+         *     event not cancelled (`409 RESERVATION_REQUIRED`; `details.expired` is `true` when it ran
+         *     out, `false` when there is none or an admin change ended it).
          *     General admission: `tierName` names a priced ticket type, sold at each event under its
          *     capacity (`409 SOLD_OUT`, `details.eventId`). `holderName` goes on every ticket (feature
          *     017). The pass price is the Season's price for the seat's level or the ticket type name;
-         *     it is split evenly: with `N` events ordered by `startsAt` then id, each order's
-         *     `totalPrice`, `unitPrice` and ticket `price` is the pass price × 100 / `N` rounded down,
-         *     / 100, and the first event's adds the cents left over, so the orders sum to the pass
-         *     price. Each event's `maxTicketsPerCustomer` counts the pass as one ticket (`409
-         *     TICKET_LIMIT_REACHED`, `details.eventId`); `maxPassesPerCustomer` caps active passes
-         *     (`409 PASS_LIMIT_REACHED`). Refused for a Season not on sale or past `salesEndAt` as
+         *     it is split evenly, in whole cents with exact decimal arithmetic (never floating point):
+         *     with `N` events ordered by `startsAt` then id, each order's `totalPrice`, `unitPrice` and
+         *     ticket `price` is the pass price × 100 / `N` rounded down, / 100, and the first event's
+         *     adds the cents left over, so the orders sum to the pass price. Each event's
+         *     `maxTicketsPerCustomer` counts the pass as one ticket, valid tickets only (`409
+         *     TICKET_LIMIT_REACHED`, `details.eventId`); `maxPassesPerCustomer` caps active passes of
+         *     the Season, counted as `holdSeasonSeat` counts them (`409 PASS_LIMIT_REACHED`). Locks as
+         *     `holdSeasonSeat`. Refused for a Season not on sale or past `salesEndAt` as
          *     `holdSeasonSeat`. Idempotent by `requestId` as `createOrder` (feature 006): a repeat
          *     returns the same pass (`200`). One buy attempt (`x-attempt-limit: BUY`).
          */
