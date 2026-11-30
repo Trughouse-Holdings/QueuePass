@@ -6,6 +6,7 @@ import {
   splitPassPrice,
   ticketLimitProblem,
 } from '../../src/seasons/passes/pass-rules';
+import { passTermsChanged } from '../../src/seasons/passes/end-season-pass-holds';
 
 /**
  * Spec 042 FR-012, FR-014 (research R6, R8, R12): the pure rules of a pass, in exact decimals: the
@@ -108,5 +109,49 @@ describe('pass rules (042 R6, R8, R12)', () => {
       // A limit lowered below what is held: remaining is clamped at 0.
       expect(ticketLimitProblem(6, 4)).toEqual({ limit: 4, held: 6, remaining: 0, requested: 1 });
     });
+  });
+});
+
+describe('passTermsChanged (042 R7)', () => {
+  const stored = {
+    eventIds: ['b', 'a'],
+    layoutId: 'L',
+    prices: [
+      { levelId: 'x', tierName: null, price: new Prisma.Decimal('100.00') },
+      { levelId: null, tierName: 'General', price: new Prisma.Decimal('50.00') },
+    ],
+  };
+  const saved = (change: Record<string, unknown> = {}) =>
+    ({
+      eventIds: ['a', 'b'],
+      layoutId: 'L',
+      prices: [
+        { tierName: ' general ', price: '50' },
+        { levelId: 'x', price: '100.00' },
+      ],
+      ...change,
+    }) as never;
+
+  it('is false for the same events (any order), layout and prices (names ignoring case)', () => {
+    expect(passTermsChanged(stored, saved())).toBe(false);
+  });
+
+  it('is true when the events, the layout or any price change', () => {
+    expect(passTermsChanged(stored, saved({ eventIds: ['a'] }))).toBe(true);
+    expect(passTermsChanged(stored, saved({ layoutId: null }))).toBe(true);
+    expect(
+      passTermsChanged(stored, saved({ prices: [{ levelId: 'x', price: '100.01' }] as never })),
+    ).toBe(true);
+    expect(
+      passTermsChanged(
+        stored,
+        saved({
+          prices: [
+            { levelId: 'x', price: '100.00' },
+            { tierName: 'VIP', price: '50.00' },
+          ] as never,
+        }),
+      ),
+    ).toBe(true);
   });
 });
