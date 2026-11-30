@@ -577,6 +577,33 @@ describe('refusals (SP14)', () => {
   });
 });
 
+describe('the run-out after a buy wait (SP10, SP14)', () => {
+  it('still ends the hold at 0 when Buy pass was pressed during the BUY wait', async () => {
+    fakeClock();
+    const b = passBackend();
+    b.hold = passHold({ secondsLeft: 30 });
+    setup(
+      {
+        'POST /seasons/sea1/passes': refusal(429, 'RATE_LIMITED', 'Too many.', {
+          retryAfterSeconds: 60,
+        }),
+      },
+      b,
+    );
+    renderCustomer({ at: '/events/seasons/sea1' });
+    await typeName();
+    fireEvent.click(await buyButton());
+    await within(await box()).findByText(/Too many tries/, { selector: '.banner' });
+    // Pressed again while waiting: nothing is sent, and the countdown still ends the hold.
+    fireEvent.click(await buyButton());
+    await advance(28_500);
+    b.hold = null;
+    await advance(2_000);
+    expect(within(await box()).getByText('No seat held yet.')).toBeInTheDocument();
+    expect(screen.getByText(RAN_OUT)).toHaveAttribute('role', 'alert');
+  });
+});
+
 describe('general admission (SP11)', () => {
   const ga = (prices: { tierName: string; price: string }[]) =>
     season({

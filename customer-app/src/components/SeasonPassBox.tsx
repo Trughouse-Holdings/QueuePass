@@ -127,7 +127,8 @@ export function SeasonPassBox({
   });
 
   async function buy(h: PassHold): Promise<void> {
-    if (!nameOk && phase.kind !== 'unknown') return;
+    // Spec 026 FR-013: waiting out the limit, Buy pass does nothing (and nothing is in flight).
+    if ((!nameOk && phase.kind !== 'unknown') || waits.waits.BUY) return;
     handlers.onBuying?.(true);
     const pressed = phase.kind === 'unknown' ? checkAgainButton : buyButton;
     const outcome = await buyer.buy({ holderName }, pressed);
