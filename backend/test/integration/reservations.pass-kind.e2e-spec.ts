@@ -36,13 +36,11 @@ describe('single tickets beside pass holds (042 FR-019, R3)', () => {
       .post(`/events/${f.eventIds[0]}/reservation`)
       .send({ seats: seats.map((s) => seat(s.row, s.seat)) });
   const order = (who: number, ...seats: { row: number; seat: number }[]) =>
-    clients[who]
-      .post(`/events/${f.eventIds[0]}/orders`)
-      .send({
-        holderName: HOLDER,
-        quantity: seats.length,
-        seats: seats.map((s) => seat(s.row, s.seat)),
-      });
+    clients[who].post(`/events/${f.eventIds[0]}/orders`).send({
+      holderName: HOLDER,
+      quantity: seats.length,
+      seats: seats.map((s) => seat(s.row, s.seat)),
+    });
 
   it('reserves into a single reservation of its own beside a live pass hold', async () => {
     const pass = await passHoldFor(ctx, f, 'customer2', { section: '101', row: 1, seat: 1 });
