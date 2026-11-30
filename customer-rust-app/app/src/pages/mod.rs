@@ -7,5 +7,7 @@ pub mod event_list;
 pub mod my_tickets;
 pub mod not_found;
 pub mod print_ticket;
+pub mod season_page;
+pub mod season_tickets;
 pub mod venue_detail;
 pub mod venue_list;

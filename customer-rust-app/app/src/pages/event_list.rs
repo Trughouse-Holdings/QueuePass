@@ -2,7 +2,8 @@
 //! the Backend returns them (soonest first), narrowed by filters held in the page address and
 //! applied by the Backend's search, except Hide cancelled, which only changes what is shown.
 //! Quirk kept (B4): with a venue in the address the list loads first without `locationId`, then
-//! again once the venues load; a failed `GET /locations` leaves "All venues" alone, silently.
+//! once the venues load; a failed `GET /locations` leaves "All venues" alone, silently.
+//! Spec 042 (SP1, SL13): the Events view's sub-tabs under the heading.
 
 use customer_rust_core::{
     api::{
@@ -23,6 +24,7 @@ use crate::{
         ServiceUnreachable,
         event_card::EventCards,
         event_filters::{EventFilters, VenueOption},
+        events_tabs::{EventsTabs, EventsView},
     },
     load::use_load,
     util::with_query,
@@ -115,6 +117,8 @@ pub fn EventList() -> impl IntoView {
     view! {
         <section>
             <h1 class="page-title">"Events"</h1>
+            // Spec 042 FR-001 (SP1): Single tickets is this view.
+            <EventsTabs current=EventsView::Single/>
             <EventFilters filters venues=venue_options on_change=set_filters/>
             {state}
         </section>

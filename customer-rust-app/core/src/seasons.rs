@@ -88,12 +88,8 @@ pub fn group_seasons(seasons: &[Season]) -> Vec<SportGroup> {
         if teams.is_empty() {
             continue;
         }
-        teams.sort_by(|a, b| {
-            a.team
-                .to_lowercase()
-                .cmp(&b.team.to_lowercase())
-                .then_with(|| a.team.cmp(&b.team))
-        });
+        // `localeCompare(…, { sensitivity: 'base' })`; a stable sort keeps ties in the API's order.
+        teams.sort_by_key(|t| t.team.to_lowercase());
         groups.push(group(Some(sport), teams, Vec::new()));
     }
     let other: Vec<Season> = open
@@ -112,7 +108,7 @@ fn group(sport: Option<Sport>, teams: Vec<TeamGroup>, seasons: Vec<Season>) -> S
     SportGroup {
         sport,
         name,
-        id: format!("season-sport-{}", name.to_lowercase()),
+        id: format!("sport-{}", name.to_uppercase()),
         teams,
         seasons,
     }
@@ -152,21 +148,18 @@ pub fn season_line(season: &Season) -> String {
     }
 }
 
-/// SP3: the pass price, or "{min}–{max}" when the prices differ, compared in whole cents.
-pub fn pass_price(season: &Season) -> String {
+/// SP3: the pass price, or "{min}–{max}" when the prices differ, compared in whole cents; `None`
+/// for a Season without prices (its "Pass price" entry is left out).
+pub fn pass_price(season: &Season) -> Option<String> {
     let prices: Vec<&str> = season.prices.iter().map(|p| p.price.as_str()).collect();
     let by_cents = |p: &&str| cents(p).unwrap_or(0);
-    let (Some(lo), Some(hi)) = (
-        prices.iter().copied().min_by_key(by_cents),
-        prices.iter().copied().max_by_key(by_cents),
-    ) else {
-        return String::new();
-    };
-    if cents(lo) == cents(hi) {
+    let lo = prices.iter().copied().min_by_key(by_cents)?;
+    let hi = prices.iter().copied().max_by_key(by_cents)?;
+    Some(if cents(lo) == cents(hi) {
         usd(lo)
     } else {
         format!("{}\u{2013}{}", usd(lo), usd(hi))
-    }
+    })
 }
 
 fn zone(season: &Season) -> String {

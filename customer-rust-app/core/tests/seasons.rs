@@ -153,7 +153,7 @@ fn only_seasons_with_sales_open_are_listed_and_empty_groups_are_dropped() {
     let groups = group_seasons(&list);
     assert_eq!(groups.len(), 1);
     assert_eq!(groups[0].name, "Football");
-    assert_eq!(groups[0].id, "season-sport-football");
+    assert_eq!(groups[0].id, "sport-FOOTBALL");
     assert!(group_seasons(&[season(1, json!({ "salesOpen": false }))]).is_empty());
     assert!(group_seasons(&[]).is_empty());
     assert_eq!(EMPTY, "No season tickets are on sale.");
@@ -166,7 +166,7 @@ fn group_heading_ids_are_unique_per_sport() {
         season(2, json!({})),
     ]);
     let ids: Vec<&str> = groups.iter().map(|g| g.id.as_str()).collect();
-    assert_eq!(ids, ["season-sport-basketball", "season-sport-other"]);
+    assert_eq!(ids, ["sport-BASKETBALL", "sport-OTHER"]);
     assert_eq!(sport_name(None), "Other");
 }
 
@@ -205,20 +205,27 @@ fn an_other_cards_line_counts_events() {
 
 #[test]
 fn the_pass_price_is_one_price_or_a_range_in_cents() {
-    assert_eq!(pass_price(&season(1, json!({}))), "$640.00");
+    assert_eq!(
+        pass_price(&season(1, json!({}))).as_deref(),
+        Some("$640.00")
+    );
     let same = season(
         2,
         json!({ "prices": [level_price("Lower", "640.00"), level_price("Upper", "640.00")] }),
     );
-    assert_eq!(pass_price(&same), "$640.00");
+    assert_eq!(pass_price(&same).as_deref(), Some("$640.00"));
     // Compared in whole cents, not as text ("95.00" > "1200.00" as text).
     let range = season(
         3,
         json!({ "prices": [level_price("Lower", "1200.00"), level_price("Upper", "95.00")] }),
     );
-    assert_eq!(pass_price(&range), "$95.00\u{2013}$1,200.00");
+    assert_eq!(
+        pass_price(&range).as_deref(),
+        Some("$95.00\u{2013}$1,200.00")
+    );
+    // Without prices, the entry is left out.
     let none = season(4, json!({ "prices": [] }));
-    assert_eq!(pass_price(&none), "");
+    assert_eq!(pass_price(&none), None);
 }
 
 #[test]
