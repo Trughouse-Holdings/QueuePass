@@ -2,6 +2,7 @@ import { afterEach, beforeEach, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type {
+  ApiComponents,
   Availability,
   Event,
   Location,
@@ -525,3 +526,54 @@ export async function openSection(name: string) {
 /** Spec 038: a seat of the open section on the map, by its row and seat labels, whatever its state. */
 export const seatOf = (row: number | string, seat: number | string) =>
   within(mapDrawing()).getByRole('button', { name: new RegExp(`^Row ${row}, Seat ${seat}, `) });
+
+/** Spec 042: a Season as `listSeasons` and `getSeason` give it; on sale, seated, 3 events. */
+export type SeasonFixture = ApiComponents['schemas']['Season'];
+export const season = (over: Partial<SeasonFixture> = {}): SeasonFixture => ({
+  id: 'sea1',
+  name: 'Cardinals 2026–27',
+  sport: 'BASKETBALL',
+  team: 'Louisville Cardinals',
+  locationId: 'v1',
+  venueName: 'Alpha Arena',
+  timeZone: 'America/New_York',
+  layoutId: 'lay-1',
+  layoutName: 'Arena',
+  status: 'ON_SALE',
+  // 7:00 PM in New York.
+  salesEndAt: '2026-11-30T00:00:00.000Z',
+  singleSalesOpenAt: null,
+  maxPassesPerCustomer: null,
+  salesOpen: true,
+  publishedAt: stamp,
+  cancelledAt: null,
+  events: [
+    {
+      id: 'e1',
+      name: 'Game 1',
+      startsAt: '2026-12-01T23:00:00.000Z',
+      endsAt: '2026-12-02T02:00:00.000Z',
+      status: 'SCHEDULED',
+    },
+    {
+      id: 'e2',
+      name: 'Game 2',
+      startsAt: '2026-12-08T23:00:00.000Z',
+      endsAt: '2026-12-09T02:00:00.000Z',
+      status: 'SCHEDULED',
+    },
+    {
+      id: 'e3',
+      name: 'Game 3',
+      startsAt: '2026-12-15T23:00:00.000Z',
+      endsAt: '2026-12-16T02:00:00.000Z',
+      status: 'SCHEDULED',
+    },
+  ],
+  prices: [{ levelId: 'l-std', levelName: 'Standard', tierName: null, price: '120.00' }],
+  passesSold: null,
+  passRevenue: null,
+  createdAt: stamp,
+  updatedAt: stamp,
+  ...over,
+});
