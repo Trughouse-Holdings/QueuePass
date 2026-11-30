@@ -577,3 +577,39 @@ export const season = (over: Partial<SeasonFixture> = {}): SeasonFixture => ({
   updatedAt: stamp,
   ...over,
 });
+
+/**
+ * Spec 042 (research R8): a seated Season's venue map, as `getSeasonVenueMap` and
+ * `getSeasonVenueMapSection` give it (`seq` 0), with the routes that answer them for `seasonId`.
+ */
+export function seasonMap(
+  sections: SectionFixture[],
+  { seasonId = 'sea1', levels = [{ ...STANDARD, price: '120.00' }] } = {},
+) {
+  const m = seatedMap(sections, { levels, seq: 0 });
+  const routes: Record<string, Response> = {
+    [`GET /seasons/${seasonId}/venue-map`]: json(m.map),
+    ...Object.fromEntries(
+      sections.map((f) => [
+        `GET /seasons/${seasonId}/venue-map/sections/${f.sectionId}`,
+        json(m.section(f.sectionId)),
+      ]),
+    ),
+  };
+  return { ...m, routes };
+}
+
+/** Spec 042: a live pass hold, as `getMyPassHold` and `holdSeasonSeat` give it. */
+export type PassHoldFixture = ApiComponents['schemas']['PassHold'];
+export const passHold = (over: Partial<PassHoldFixture> = {}): PassHoldFixture => ({
+  id: 'ph1',
+  seasonId: 'sea1',
+  seat: { section: 'A', row: 1, seat: 2, rowLabel: '1', seatLabel: '2' },
+  levelName: 'Standard',
+  price: '120.00',
+  eventIds: ['e1', 'e2', 'e3'],
+  createdAt: '2026-10-01T12:00:00.000Z',
+  expiresAt: '2026-10-01T12:05:00.000Z',
+  secondsLeft: 300,
+  ...over,
+});
