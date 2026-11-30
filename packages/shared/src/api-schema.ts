@@ -1633,8 +1633,9 @@ export interface paths {
          * @description Feature 042. As `getVenueMap`, for the Season's layout, where a seat counts as open only
          *     if it is open (not sold, not held, not off sale) at every event of the Season not
          *     cancelled, and each level's price is its pass price. A seat's state across those events
-         *     is `sold` if it is sold at any of them, else `reserved` if it is held at any (by anyone,
-         *     the caller included), else `offSale` if it is off sale at any, else `open`; `counts`
+         *     is `offSale` if it is off sale at any of them, else `sold` if it is sold at any, else
+         *     `reserved` if it is held at any (by anyone, the caller included), else `open`, the order
+         *     feature 038 uses for one event; `counts`
          *     count seats by that state. `eventId` is the Season's earliest event not cancelled (by
          *     `startsAt`, then id) and `seq` is `0`: no stream follows a Season's map, so clients read
          *     it again to keep it current (feature 042's Customer apps read the open section every
@@ -1701,7 +1702,12 @@ export interface paths {
          *     event (as `reserveSeats` makes, with each event's rules: on sale, not taken, not waiting),
          *     grouped by one pass hold. If the seat is not open at any event, nothing is held (`409
          *     SEAT_TAKEN`, `SEAT_OFF_SALE` or `SEAT_COOLDOWN`, with `details.eventId`); a seat in the
-         *     caller's own single-ticket reservation for any of the events counts as taken. A customer
+         *     caller's own single-ticket reservation for any of the events counts as taken (the message
+         *     says to release it from the cart, after which it can be held for a pass 2 minutes later).
+         *     The 2-minute wait counts both kinds of reservation: a seat that left any of the caller's
+         *     reservations for one of the events, single or pass, released, run out or on logout, less
+         *     than 2 minutes ago is `409 SEAT_COOLDOWN`. Holding the seat already in the caller's live
+         *     pass hold (a retry) returns that pass hold unchanged (`200`, same `expiresAt`). A customer
          *     has at most one live pass hold per Season: holding another seat replaces it in the same
          *     request (the previous pass hold ends as released, so its seat waits 2 minutes for this
          *     customer, as feature 033; the new one has its own 5-minute timer); if the new seat is
@@ -1715,8 +1721,9 @@ export interface paths {
          *     passes only; a live pass hold is not counted, since there is at most one), or when an
          *     event's `maxTicketsPerCustomer` leaves the caller no ticket, counting the pass as one
          *     ticket per event and valid tickets only (`409 TICKET_LIMIT_REACHED`, with
-         *     `details.eventId`, `limit`, `held`, `remaining` and `requested: 1`). A run-out pass hold
-         *     of the caller's not yet ended by the hold sweep is ended first, so it never blocks a new
+         *     `details.eventId`, `limit`, `held`, `remaining` and `requested: 1`). A pass hold of the
+         *     caller's for the Season that is no longer live but not yet marked ended (run out before
+         *     the hold sweep, or one of its reservations ended) is ended first, so it never blocks a new
          *     one. One hold attempt (`x-attempt-limit: HOLD`), however many events.
          *     The pass hold's reservations do not count against an event's single-ticket reservation:
          *     a customer may have one of each per event.
@@ -1783,11 +1790,12 @@ export interface paths {
          *     TICKET_LIMIT_REACHED`, `details.eventId`); `maxPassesPerCustomer` caps active passes of
          *     the Season, counted as `holdSeasonSeat` counts them (`409 PASS_LIMIT_REACHED`). Locks as
          *     `holdSeasonSeat`. `holderName` follows `createOrder`'s rule (`400 HOLDER_NAME_INVALID`,
-         *     `details.reason`, checked before any lock). A `requestId` already used for a different
-         *     pass (another Season, seat, ticket type or `holderName`) is `409 REQUEST_ID_REUSED`.
-         *     Refused for a Season not on sale or past `salesEndAt` as
-         *     `holdSeasonSeat`. Idempotent by `requestId` as `createOrder` (feature 006): a repeat
-         *     returns the same pass (`200`). One buy attempt (`x-attempt-limit: BUY`).
+         *     `details.reason`, checked before any lock). Idempotent by `requestId` as `createOrder`
+         *     (feature 006): under the locks and before any other rule (the Season's state, its sales
+         *     end, events cancelled since, the pass hold), a repeat returns the same pass (`200`); a
+         *     `requestId` already used for a different pass (another Season, ticket type or
+         *     `holderName`) is `409 REQUEST_ID_REUSED`. Refused for a Season not on sale or past
+         *     `salesEndAt` as `holdSeasonSeat`. One buy attempt (`x-attempt-limit: BUY`).
          */
         post: operations["buySeasonPass"];
         delete?: never;
@@ -3577,7 +3585,11 @@ export interface components {
         };
         /** @description Feature 042. */
         SeasonPassInput: {
-            /** @description The name on every ticket (feature 017); refused blank as `createOrder`. */
+            /**
+             * @description The name on every ticket (feature 017), with `createOrder`'s rules and refusals (`400
+             *     HOLDER_NAME_INVALID`: empty, over 100 characters after trimming, no letter, control
+             *     characters). `maxLength` only bounds the request, as on `OrderInput`.
+             */
             holderName: string;
             /** @description General admission only; the priced ticket type name to buy. */
             tierName?: string;
@@ -5787,6 +5799,15 @@ export interface operations {
             };
         };
         responses: {
+            /** @description The caller's live pass hold for this same seat, unchanged (a retry). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PassHold"];
+                };
+            };
             /** @description The pass hold, ending 5 minutes from now. */
             201: {
                 headers: {
