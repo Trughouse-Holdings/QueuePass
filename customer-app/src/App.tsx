@@ -6,6 +6,7 @@ import { EntryCode } from './pages/EntryCode';
 import { EventDetail } from './pages/EventDetail';
 import { MyTickets } from './pages/MyTickets';
 import { PrintTicket } from './pages/PrintTicket';
+import { SeasonTickets } from './pages/SeasonTickets';
 import { VenueList } from './pages/VenueList';
 import { VenueDetail } from './pages/VenueDetail';
 
@@ -48,6 +49,9 @@ export function App() {
           {/* The event list is the landing page; it replaces 001's hello page (spec 003). */}
           <Route path="/" element={<EventList />} />
           <Route path="/events" element={<EventList />} />
+          {/* Spec 042 FR-001 (research R14): the Season tickets sub-tab; a static segment, so
+              React Router ranks it above `:id` and it never opens the event page. */}
+          <Route path="/events/seasons" element={<SeasonTickets />} />
           <Route path="/events/:id" element={<EventDetail />} />
           <Route path="/venues" element={<VenueList />} />
           <Route path="/venues/:id" element={<VenueDetail />} />

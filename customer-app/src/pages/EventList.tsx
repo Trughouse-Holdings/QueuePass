@@ -4,6 +4,7 @@ import type { Event, Location } from '@queuepass/shared';
 import { ServiceUnreachable } from '@queuepass/shared/web';
 import { EventCards } from '../components/EventCard';
 import { EventFilters } from '../components/EventFilters';
+import { EventsTabs } from '../components/EventsTabs';
 import {
   eventQuery,
   isFiltered,
@@ -42,6 +43,8 @@ export function EventList() {
   return (
     <section>
       <h1 className="page-title">Events</h1>
+      {/* Spec 042 FR-001 (SP1): Single tickets is this view. */}
+      <EventsTabs current="single" />
       <EventFilters
         filters={filters}
         venues={venues.kind === 'ok' ? venues.data : []}
