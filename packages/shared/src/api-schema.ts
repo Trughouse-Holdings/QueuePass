@@ -1085,7 +1085,8 @@ export interface paths {
          *
          *     Feature 042: refused with `409 SEASON_PRESALE` (`details.singleSalesOpenAt`) while the
          *     event's `singleSalesOpenAt` is in the future, after `EVENT_CANCELLED` and `SALES_CLOSED`.
-         *     Acts on the caller's single-ticket reservation only; pass holds are never touched.
+         *     Acts on the caller's single-ticket reservation only; pass holds are never touched. A seat
+         *     in any pass hold, the caller's own included, is `409 SEAT_TAKEN`.
          */
         post: operations["reserveSeats"];
         delete?: never;
@@ -1706,14 +1707,17 @@ export interface paths {
          *     customer, as feature 033; the new one has its own 5-minute timer); if the new seat is
          *     refused, the previous pass hold is kept unchanged. Locks the Season row `FOR SHARE`, then
          *     every event of the Season, cancelled ones included, in id order (feature 041 research
-         *     R2). Refused for a Season not on sale (`409 SEASON_NOT_ON_SALE`), at or after
-         *     `salesEndAt` or with every event cancelled (`409 SEASON_SALES_CLOSED`), general admission
-         *     (`400`), when the caller already has `maxPassesPerCustomer` active passes of the Season
-         *     (`409 PASS_LIMIT_REACHED`, `details.limit`, `details.held`: active passes only; a live
-         *     pass hold is not counted, since there is at most one), or when an event's
-         *     `maxTicketsPerCustomer` leaves the caller no ticket, counting the pass as one ticket per
-         *     event and valid tickets only (`409 TICKET_LIMIT_REACHED`, with `details.eventId`). One
-         *     hold attempt (`x-attempt-limit: HOLD`), however many events.
+         *     R2). A Season the caller may not see (a draft) is `404`, as `getSeason`. Refused for a
+         *     cancelled Season (`409 SEASON_NOT_ON_SALE`), at or after `salesEndAt` or with every event
+         *     cancelled (`409 SEASON_SALES_CLOSED`, `details.salesEndAt`; the message says which),
+         *     general admission (`400`), when the caller already has `maxPassesPerCustomer` active
+         *     passes of the Season (`409 PASS_LIMIT_REACHED`, `details.limit`, `details.held`: active
+         *     passes only; a live pass hold is not counted, since there is at most one), or when an
+         *     event's `maxTicketsPerCustomer` leaves the caller no ticket, counting the pass as one
+         *     ticket per event and valid tickets only (`409 TICKET_LIMIT_REACHED`, with
+         *     `details.eventId`, `limit`, `held`, `remaining` and `requested: 1`). A run-out pass hold
+         *     of the caller's not yet ended by the hold sweep is ended first, so it never blocks a new
+         *     one. One hold attempt (`x-attempt-limit: HOLD`), however many events.
          *     The pass hold's reservations do not count against an event's single-ticket reservation:
          *     a customer may have one of each per event.
          */
@@ -1766,8 +1770,8 @@ export interface paths {
          *     writes the `SeasonPass`, one order per event of the Season not cancelled
          *     (`Order.seasonPass` set), each with one ticket, and ends the pass hold's reservations as
          *     bought. Seated: requires the caller's live pass hold, with a live reservation at every
-         *     event not cancelled (`409 RESERVATION_REQUIRED`; `details.expired` is `true` when it ran
-         *     out, `false` when there is none or an admin change ended it).
+         *     event not cancelled (`409 RESERVATION_REQUIRED`, with only `details.expired`: `true`
+         *     when it ran out, `false` when there is none or an admin change ended it).
          *     General admission: `tierName` names a priced ticket type, sold at each event under its
          *     capacity (`409 SOLD_OUT`, `details.eventId`). `holderName` goes on every ticket (feature
          *     017). The pass price is the Season's price for the seat's level or the ticket type name;
@@ -1778,7 +1782,10 @@ export interface paths {
          *     `maxTicketsPerCustomer` counts the pass as one ticket, valid tickets only (`409
          *     TICKET_LIMIT_REACHED`, `details.eventId`); `maxPassesPerCustomer` caps active passes of
          *     the Season, counted as `holdSeasonSeat` counts them (`409 PASS_LIMIT_REACHED`). Locks as
-         *     `holdSeasonSeat`. Refused for a Season not on sale or past `salesEndAt` as
+         *     `holdSeasonSeat`. `holderName` follows `createOrder`'s rule (`400 HOLDER_NAME_INVALID`,
+         *     `details.reason`, checked before any lock). A `requestId` already used for a different
+         *     pass (another Season, seat, ticket type or `holderName`) is `409 REQUEST_ID_REUSED`.
+         *     Refused for a Season not on sale or past `salesEndAt` as
          *     `holdSeasonSeat`. Idempotent by `requestId` as `createOrder` (feature 006): a repeat
          *     returns the same pass (`200`). One buy attempt (`x-attempt-limit: BUY`).
          */
@@ -5856,7 +5863,7 @@ export interface operations {
                     "application/json": components["schemas"]["SeasonPass"];
                 };
             };
-            400: components["responses"]["ValidationFailed"];
+            400: components["responses"]["OrderRejected"];
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
