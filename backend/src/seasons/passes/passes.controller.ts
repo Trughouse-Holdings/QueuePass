@@ -1,6 +1,21 @@
-import { Controller, Get, Param, ParseUUIDPipe } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Res,
+} from '@nestjs/common';
 import type { VenueMap, VenueMapSection } from '@queuepass/shared';
+import type { Response } from 'express';
+import { AttemptLimit } from '../../attempt-limits/attempt-limit.decorator';
 import { CurrentPrincipal, type Principal } from '../../auth/principal';
+import { Roles } from '../../auth/roles.decorator';
+import { PassHoldInputDto } from './dto/pass-hold-input.dto';
+import type { PassHoldResponse } from './pass-hold-state';
 import { PassHoldsService } from './pass-holds.service';
 import { PassPurchaseService } from './pass-purchase.service';
 import { SeasonMapService } from './season-map.service';
@@ -34,5 +49,45 @@ export class PassesController {
     @CurrentPrincipal() caller: Principal,
   ): Promise<VenueMapSection> {
     return this.maps.section(id, sectionId, caller);
+  }
+
+  /** `getMyPassHold`: the caller's live pass hold, so its countdown survives a reload (FR-010). */
+  @Get('pass-hold')
+  @Roles('customer')
+  mine(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentPrincipal() principal: Principal,
+  ): Promise<PassHoldResponse> {
+    return this.holds.mine(principal, id);
+  }
+
+  /**
+   * `holdSeasonSeat`: `201` for a new pass hold, `200` for the seat already held (a retry). One
+   * hold attempt however many events (R5), limited before anything else.
+   */
+  @Post('pass-hold')
+  @Roles('customer')
+  @AttemptLimit('HOLD')
+  @HttpCode(HttpStatus.CREATED)
+  async hold(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: PassHoldInputDto,
+    @CurrentPrincipal() principal: Principal,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<PassHoldResponse> {
+    const { status, passHold } = await this.holds.hold(principal, id, dto);
+    res.status(status);
+    return passHold;
+  }
+
+  /** `releaseSeasonSeat`: never an attempt (FR-016); `204` also when nothing was held. */
+  @Post('pass-hold/release')
+  @Roles('customer')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  release(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentPrincipal() principal: Principal,
+  ): Promise<void> {
+    return this.holds.release(principal, id);
   }
 }

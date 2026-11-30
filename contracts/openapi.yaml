@@ -2435,7 +2435,6 @@ paths:
         Feature 042. The caller's live pass hold for the Season, so its countdown survives a
         reload; `404` when there is none.
       operationId: getMyPassHold
-      x-planned: '042'
       x-required-roles: [customer]
       responses:
         '200':
@@ -2482,7 +2481,6 @@ paths:
         The pass hold's reservations do not count against an event's single-ticket reservation:
         a customer may have one of each per event.
       operationId: holdSeasonSeat
-      x-planned: '042'
       x-required-roles: [customer]
       x-attempt-limit: HOLD
       requestBody:
@@ -2522,7 +2520,6 @@ paths:
         Feature 042. Ends the caller's live pass hold for the Season and every reservation in it,
         as a release (the 2-minute wait applies, as feature 033). `204` also when there is none.
       operationId: releaseSeasonSeat
-      x-planned: '042'
       x-required-roles: [customer]
       responses:
         '204': { description: Released, or nothing was held. }
