@@ -24,10 +24,13 @@ import {
 import { limitMessage } from '../common/ticket-limit';
 import { PrismaService } from '../prisma/prisma.service';
 import {
+  closeEndedPassHolds,
   closeRunOut,
   endHolds,
   fromHeld,
   liveHolds,
+  presaleRefusal,
+  presaleUntil,
   seatsTaken,
   type LiveHold,
 } from '../reservations/holds';
@@ -140,7 +143,7 @@ export interface MyOrderResponse extends OrderResponse {
   };
 }
 
-const ORDER_INCLUDE = {
+export const ORDER_INCLUDE = {
   tier: true,
   tickets: { orderBy: { code: 'asc' } },
   // Spec 041 (research R8): the Season pass an order was bought on, for `Order.seasonPass`.
@@ -270,8 +273,16 @@ export class OrdersService {
     if (new Date() >= event.endsAt) {
       throw conflict('SALES_CLOSED', `Sales for ${event.name} closed when it ended.`);
     }
-    // Spec 015 research R3, R7: run-out reservations end first, so their seats are free.
-    const freed = await closeRunOut(tx, eventId);
+    // Spec 042 FR-018: the Season's presale, after the cancelled and sales-closed refusals, by
+    // the database's clock; a reservation made before it began is refused here too.
+    const presale = await presaleUntil(tx, eventId);
+    if (presale) throw presaleRefusal(event.name, presale);
+    // Spec 015 research R3, R7: run-out reservations end first, so their seats are free. Spec 042
+    // (research R4): so do the leftovers of pass holds that have ended.
+    const freed = [
+      ...(await closeRunOut(tx, eventId)),
+      ...(await closeEndedPassHolds(tx, eventId)),
+    ];
 
     // Spec 038 (FR-012, research R10): a seated event is priced by level, never by ticket type.
     if (event.layoutId !== null && dto.tierId) {
@@ -451,10 +462,15 @@ export class OrdersService {
     const held = (await liveHolds(tx, event.id)).filter((h) =>
       seats.some((s) => s.seatId === h.seatId),
     );
+    // Spec 042 (research R3): a seat in any pass hold, the caller's own included, is taken; only
+    // the caller's single reservation is bought from.
     const others = held.filter((h) => h.customerSub !== buyer.sub);
-    if (sold.length > 0 || others.length > 0) throw seatsTaken(sold, others);
+    const inMyPass = held.filter((h) => h.customerSub === buyer.sub && h.passHoldId !== null);
+    if (sold.length > 0 || others.length > 0 || inMyPass.length > 0) {
+      throw seatsTaken(sold, others, inMyPass);
+    }
 
-    const mine = held.filter((h) => h.customerSub === buyer.sub);
+    const mine = held.filter((h) => h.customerSub === buyer.sub && h.passHoldId === null);
     const missing = seats.filter((s) => !mine.some((h) => h.seatId === s.seatId));
     if (missing.length > 0) {
       const expired = await this.reservationRanOut(tx, event.id, buyer.sub);
@@ -472,14 +488,17 @@ export class OrdersService {
     return { seats, holds: mine };
   }
 
-  /** Spec 015 FR-006: whether the caller's latest reservation for the event ran out. */
+  /**
+   * Spec 015 FR-006: whether the caller's latest reservation for the event ran out. Spec 042
+   * (research R3): single reservations only, so a run-out pass hold says nothing here.
+   */
   private async reservationRanOut(
     tx: Prisma.TransactionClient,
     eventId: string,
     customerSub: string,
   ): Promise<boolean> {
     const latest = await tx.seatReservation.findFirst({
-      where: { eventId, customerSub },
+      where: { eventId, customerSub, passHoldId: null },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       include: { holds: { where: { endReason: 'EXPIRED' }, take: 1 } },
     });

@@ -1,4 +1,5 @@
 import { Prisma, type SeatHoldEnd } from '@prisma/client';
+import { formatEventTime } from '@queuepass/shared';
 import { conflict } from '../common/conflict';
 import type { SeatMove } from '../seating/seat-changes';
 import { labelOf, seatText, sortSeats, type SeatLabel } from '../seating/seat-rules';
@@ -202,19 +203,104 @@ export async function closeHolds(
 /**
  * Spec 015 research R5, R7: seats with a valid ticket or in another customer's reservation, as one
  * `409 SEAT_TAKEN` naming them all, with `details.reserved` for those reserved rather than sold.
+ * Spec 042 (research R3): `inMyPassHold`, seats in the caller's own pass hold, are taken too, for
+ * single tickets, and reserved.
  */
-export function seatsTaken(sold: SeatLabel[], reserved: SeatLabel[]) {
-  const seats = sortSeats([...sold, ...reserved].map(labelOf));
+export function seatsTaken(
+  sold: SeatLabel[],
+  reserved: SeatLabel[],
+  inMyPassHold: SeatLabel[] = [],
+) {
+  const held = [...reserved, ...inMyPassHold];
+  const seats = sortSeats([...sold, ...held].map(labelOf));
   const them = (list: SeatLabel[]) =>
     `${sortSeats(list).map(seatText).join('; ')} ${list.length === 1 ? 'is' : 'are'}`;
   const message = [
     sold.length > 0 ? `${them(sold)} already taken.` : '',
     reserved.length > 0 ? `${them(reserved)} reserved by another customer.` : '',
+    inMyPassHold.length > 0 ? `${them(inMyPassHold)} in your season pass hold.` : '',
   ]
     .filter(Boolean)
     .join(' ');
   return conflict('SEAT_TAKEN', message, {
     seats,
-    ...(reserved.length > 0 ? { reserved: sortSeats(reserved.map(labelOf)) } : {}),
+    ...(held.length > 0 ? { reserved: sortSeats(held.map(labelOf)) } : {}),
   });
+}
+
+/**
+ * Spec 042 FR-018 (041 R5): the event's presale, by the database's clock: while the event's Season
+ * is on sale and its `singleSalesOpenAt` is in the future, when single tickets go on sale and the
+ * venue's zone to say it in; else `null`. Read under the event lock the caller holds.
+ */
+export async function presaleUntil(
+  tx: Tx,
+  eventId: string,
+): Promise<{ at: Date; zone: string } | null> {
+  const [row] = await tx.$queryRaw<{ at: Date; zone: string }[]>`
+    SELECT s."singleSalesOpenAt" AS "at", l."timeZone" AS "zone"
+    FROM "SeasonEvent" se
+    JOIN "Season" s ON s."id" = se."seasonId"
+    JOIN "Location" l ON l."id" = s."locationId"
+    WHERE se."eventId" = ${eventId}::uuid AND s."status" = 'ON_SALE'
+      AND s."singleSalesOpenAt" > now()`;
+  return row ?? null;
+}
+
+/** Spec 042 FR-018: `409 SEASON_PRESALE`, saying when single tickets go on sale. */
+export function presaleRefusal(eventName: string, presale: { at: Date; zone: string }) {
+  return conflict(
+    'SEASON_PRESALE',
+    `Single tickets for ${eventName} go on sale ${formatEventTime(presale.at, presale.zone)}. ` +
+      'Until then only season passes are sold.',
+    { singleSalesOpenAt: presale.at.toISOString() },
+  );
+}
+
+/**
+ * Spec 033 FR-006 (spec 015 research R4): the seats among `seatIds` that wait for this customer at
+ * the event: each left one of their reservations released, run out, or on logout, and that
+ * reservation ended less than 2 minutes ago (the wait runs from the reservation's end). A seat
+ * released from a still-active reservation does not wait. Spec 042 (research R3): single-ticket
+ * paths count single reservations only (`kinds: 'single'`); the pass hold counts both kinds. The
+ * bound on the hold's own release keeps the `(eventId, releasedAt)` index in use and is safe: a
+ * hold leaves its reservation at most 5 minutes and one locking transaction (15 seconds) before
+ * the reservation ends, so a hold that can still block was released less than 7 minutes 15
+ * seconds ago.
+ */
+export async function waitingSeats(
+  tx: Tx,
+  eventId: string,
+  customerSub: string,
+  seatIds: string[],
+  kinds: 'single' | 'any',
+): Promise<(SeatLabel & { seatId: string | null; availableAt: Date })[]> {
+  const recent = await tx.$queryRaw<
+    {
+      seatId: string | null;
+      seatSection: string;
+      seatRow: number;
+      seatNumber: number;
+      availableAt: Date;
+    }[]
+  >`
+    SELECT h."seatId"::text AS "seatId", h."seatSection", h."seatRow", h."seatNumber",
+           r."endedAt" + interval '2 minutes' AS "availableAt"
+    FROM "SeatHold" h JOIN "SeatReservation" r ON r."id" = h."reservationId"
+    WHERE h."eventId" = ${eventId}::uuid AND r."customerSub" = ${customerSub}
+      AND h."endReason" IN ('EXPIRED', 'RELEASED', 'LOGOUT')
+      AND h."releasedAt" > now() - interval '8 minutes'
+      AND r."endedAt" IS NOT NULL
+      AND now() < r."endedAt" + interval '2 minutes'
+      ${kinds === 'single' ? Prisma.sql`AND r."passHoldId" IS NULL` : Prisma.empty}`;
+  // Spec 038 (FR-025): by the seat itself.
+  return recent
+    .filter((h) => h.seatId !== null && seatIds.includes(h.seatId))
+    .map((h) => ({
+      seatId: h.seatId,
+      section: h.seatSection,
+      row: h.seatRow,
+      seat: h.seatNumber,
+      availableAt: h.availableAt,
+    }));
 }
