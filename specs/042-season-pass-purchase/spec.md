@@ -91,7 +91,8 @@ are still to be ticked in the proposal doc; the comment is the record.
   (radio list with each name's pass price), enters the name on tickets, and buys; capacity is
   checked per event at buy (`SOLD_OUT` naming the event) (research R10).
 - Q: API shape? → A: **041's planned operations, unchanged in shape.** Their descriptions were
-  ambiguous on several points, so this spec PR carries a small, description-only contract update
+  ambiguous on several points, so this spec PR carries a small contract update (descriptions, and
+  `buySeasonPass`'s `400` pointing at `OrderRejected` for `HOLDER_NAME_INVALID`)
   **2.2.0 → 2.2.1** (contracts/README.md, exact patch in `contracts/openapi-2.2.1.diff`) for
   **Nate to review**: the Season map's `eventId`, `seq` and seat-state rule; replacing a pass hold;
   the limit counts; `RESERVATION_REQUIRED`'s `expired`; the presale refusal named on `createOrder`
@@ -271,7 +272,8 @@ the event page in either app shows the notice and the link.
   (`033`).
 - **An event of the Season is cancelled while the customer holds a seat**: the whole pass hold
   ends; the Season page says "Your hold ended because the Season changed. Pick a seat again." and
-  the cancelled event is marked; a pass bought afterwards covers the events not cancelled.
+  the cancelled event is marked (within 5 seconds, by the page's regular read of the hold); a
+  pass bought afterwards covers the events not cancelled.
 - **The admin changes the Season's events, layout or prices during a hold**: the hold ends as
   above; the customer sees the new events and prices (research R7).
 - **The Season is cancelled during a hold or before Buy**: the hold ends; Buy is refused; the page
@@ -331,9 +333,9 @@ the event page in either app shows the notice and the link.
   replace it in the same step (the old one ends released, its seat waiting 2 minutes for them), and
   a refused replacement MUST leave the old hold unchanged.
 - **FR-008**: A pass hold and a pass purchase MUST lock the Season row `FOR SHARE` and then every
-  event of the Season, cancelled ones included, `FOR UPDATE` in event-id order, and write the pass
-  hold row only after; under concurrent requests no seat is ever held or sold twice for an event
-  and no two requests deadlock.
+  event of the Season, cancelled ones included, `FOR UPDATE` in event-id order, and write nothing
+  before every lock is held; statements ending several pass holds MUST lock them in id order; under
+  concurrent requests no seat is ever held or sold twice for an event and no two requests deadlock.
 - **FR-009**: A pass hold MUST end whole: when bought, released, replaced, run out (the sweep ends
   the pass hold with its reservations), on logout, when the Season is cancelled, when one of its
   events is cancelled, or when the Season is saved with other events, layout or prices. Once ended
@@ -341,7 +343,8 @@ the event page in either app shows the notice and the link.
   everywhere; its leftover reservations MUST end within seconds (maps may show them held until
   then) and never refuse another customer's hold or order meanwhile.
 - **FR-010**: The caller's live pass hold MUST be readable (`getMyPassHold`), so the page restores
-  the seat and countdown after a reload; releasing MUST be idempotent.
+  the seat and countdown after a reload and notices within 5 seconds a hold an admin ended;
+  releasing MUST be idempotent; a run-out pass hold not yet swept MUST never block a new one.
 
 **Buying a pass (Backend)**
 
@@ -371,7 +374,8 @@ the event page in either app shows the notice and the link.
   `409 SEASON_PRESALE` and the time, after `EVENT_CANCELLED` and `SALES_CLOSED`.
 - **FR-019**: Single-ticket paths MUST ignore pass reservations as the contract says: holding and
   releasing act on the single reservation only; the cart lists single reservations only; the
-  2-minute wait counts single reservations only; an order treats a seat in any pass hold as taken.
+  2-minute wait counts single reservations only; a single hold and an order treat a seat in any
+  pass hold, the caller's own included, as taken.
 
 **The purchase screens (both Customer apps)**
 

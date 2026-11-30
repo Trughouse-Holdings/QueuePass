@@ -13,8 +13,9 @@ again in the **Rust Customer app** (http://localhost:5177): they must behave the
 - The demo reset run once (`029`), so the demo Season "Louisville Cardinals Basketball 2026–27" is
   on sale with its presale running.
 - Sign in as `customer1` (see the README for the password); `admin1` for the API set-up below.
-- For S3, S5 and S7, make Seasons through the API as an admin (`POST /seasons`, `POST
-  /seasons/{id}/publish`), never through the Admin app: see 041's quickstart S1 for the body.
+- For S3, S5, S7, S8 and S9, make Seasons through the API as an admin (`POST /seasons`, `POST
+  /seasons/{id}/publish`), never through the Admin app: see 041's quickstart S1 for the body. S8
+  needs 3 events, S9 a Season with `maxPassesPerCustomer` 1 and one with 16 events.
 
 ## S1. Season tickets, grouped (US1, FR-001, FR-002)
 
@@ -67,7 +68,7 @@ Season is no longer on sale.".
 ## S8. The hold ends whole (FR-009, SC-005)
 
 While `customer1` holds a seat on a 3-event Season: as an admin cancel the second event: within
-seconds the page says "Your hold ended because the Season changed. Pick a seat again." and the
+seconds (at most 5) the page says "Your hold ended because the Season changed. Pick a seat again." and the
 seat is open on the map for all three events. Hold again, then change the Season's price as an
 admin: the same. Hold again, then log out: the seat opens.
 
@@ -100,5 +101,5 @@ the Rust Customer app).
 | S6 | Manual: until 042's implementation adds its browser test (the implementation makes it Automated) |
 | S7 | Manual: covered by the Backend `passes.buy` refusal tests and the Season page state tests |
 | S8 | Manual: covered by the Backend `passes.lifecycle` tests |
-| S9 | Manual: covered by the Backend `passes.limits` and `rate-limits.pass` tests |
+| S9 | Manual: covered by the Backend `passes.hold`, `passes.buy` and `rate-limits.pass` tests |
 | S10 | Manual: the `040 S11` test itself is the check; its route list gains the Season routes |

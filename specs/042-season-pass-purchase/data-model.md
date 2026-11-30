@@ -15,13 +15,15 @@ state.
 | `seasonId`, `customerSub` | on hold | one live per customer per Season (`season_pass_hold_one_live`) |
 | `seatId` | on hold | the chosen seat; one seat of the Season's layout |
 | `createdAt`, `expiresAt` | on hold, `now()` and `now() + 5 minutes` | `season_pass_hold_five_minutes`; the reservations get the same two values (one transaction's `now()`) |
-| `endedAt` | when it ends | bought, released, replaced: `now()`; run out: `expiresAt` (the sweep); event cancelled, logout, Season edited or cancelled: `greatest(now(), createdAt)` |
+| `endedAt` | when it ends | bought, released, replaced: `now()`; run out: `expiresAt` (the sweep, or the caller's next hold of the Season if the sweep hasn't run); event cancelled, logout, Season edited or cancelled: `greatest(now(), createdAt)` |
 
 **Live** (R4): `endedAt IS NULL AND expiresAt > now()` and every reservation of it for an event not
 cancelled has `endedAt IS NULL`. Every path that reads "the caller's pass hold" uses this rule.
 
 **State transitions**: none → live (`holdSeasonSeat`) → ended (any reason above). An ended pass hold
-is never revived; a new hold is a new row.
+is never revived; a new hold is a new row, inserted after every lock and check and before its
+reservations (they reference it). Statements ending several pass hold rows lock them in id order
+first (research R2).
 
 ## SeatReservation and SeatHold of a pass hold
 
