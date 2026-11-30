@@ -2,7 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { createTestApp, TestContext } from '../setup/test-app';
 import { resetDb } from '../setup/reset-db';
-import { seasonWithSoldPass, splitPassPrice, type SeasonFixture } from '../setup/season-fixtures';
+import {
+  passHoldFor,
+  seasonWithSoldPass,
+  splitPassPrice,
+  type SeasonFixture,
+} from '../setup/season-fixtures';
 
 /**
  * Spec 041 data-model.md, research R1, R6, R7, R14: the shared Season contract's rules that the
@@ -66,6 +71,77 @@ describe('Season rules below the Backend (041 shared contract)', () => {
       expect(splitPassPrice('100.00', 3)).toEqual(['33.34', '33.33', '33.33']);
       expect(splitPassPrice('640.00', 16)).toEqual(Array(16).fill('40.00'));
       expect(splitPassPrice('0.02', 3)).toEqual(['0.02', '0.00', '0.00']);
+      // Spec 042 R12: exact decimals, where floats would round 0.29 × 100 to 28.999….
+      expect(splitPassPrice('0.29', 2)).toEqual(['0.15', '0.14']);
+    });
+
+    it('makes two priced levels, Lower and Upper, with levels: 2 (042 R13)', async () => {
+      const two = await seasonWithSoldPass(ctx, { levels: 2, sold: false });
+      expect(Object.keys(two.layout!.levels).sort()).toEqual(['Lower', 'Upper']);
+      expect(Object.keys(two.layout!.sections).sort()).toEqual(['101', '201']);
+      const prices = await ctx.prisma.seasonPrice.findMany({ where: { seasonId: two.seasonId } });
+      expect(prices.map((p) => p.levelId).sort()).toEqual(
+        [two.layout!.levels.Lower, two.layout!.levels.Upper].sort(),
+      );
+      const upperSeat = await ctx.prisma.seat.findUniqueOrThrow({
+        where: { id: two.layout!.seat('201', 3, 4) },
+        include: { section: true },
+      });
+      expect(upperSeat.section.levelId).toBe(two.layout!.levels.Upper);
+    });
+
+    it('makes n events with events: n, ordered by start (042 R13)', async () => {
+      const many = await seasonWithSoldPass(ctx, { events: 16 });
+      expect(many.eventIds).toHaveLength(16);
+      const events = await ctx.prisma.event.findMany({ where: { id: { in: many.eventIds } } });
+      const starts = many.eventIds.map((id) => events.find((e) => e.id === id)!.startsAt.getTime());
+      expect([...starts].sort((a, b) => a - b)).toEqual(starts);
+      expect(many.pass!.orders.map((o) => o.price)).toEqual(Array(16).fill('6.25'));
+    });
+
+    it('writes a live pass hold with passHoldFor that every constraint accepts (042 R13)', async () => {
+      const h = await passHoldFor(ctx, seated, 'customer2', { section: '101', row: 2, seat: 3 });
+      const hold = await ctx.prisma.seasonPassHold.findUniqueOrThrow({
+        where: { id: h.passHoldId },
+        include: { reservations: { include: { holds: true } } },
+      });
+      expect(hold.endedAt).toBeNull();
+      expect(hold.expiresAt.getTime() - hold.createdAt.getTime()).toBe(300_000);
+      expect(hold.reservations.map((r) => r.eventId).sort()).toEqual([...seated.eventIds].sort());
+      for (const r of hold.reservations) {
+        expect(r.createdAt.getTime()).toBe(hold.createdAt.getTime());
+        expect(r.expiresAt.getTime()).toBe(hold.expiresAt.getTime());
+        expect(r.holds).toHaveLength(1);
+        expect(r.holds[0]).toMatchObject({ seatId: h.seatId, releasedAt: null });
+      }
+      // One live per customer per Season; one live hold per seat per event.
+      await expect(
+        passHoldFor(ctx, seated, 'customer2', { section: '101', row: 2, seat: 4 }),
+      ).rejects.toThrow(refusedBy('season_pass_hold_one_live'));
+      await expect(
+        passHoldFor(ctx, seated, 'customer3', { section: '101', row: 2, seat: 3 }),
+      ).rejects.toThrow(refusedBy('seat_hold_one_live_per_seat'));
+      // Run out: still 5 minutes long, in the past.
+      const old = await passHoldFor(
+        ctx,
+        seated,
+        'customer4',
+        { section: '101', row: 3, seat: 1 },
+        { secondsAgo: 400 },
+      );
+      const ran = await ctx.prisma.seasonPassHold.findUniqueOrThrow({
+        where: { id: old.passHoldId },
+      });
+      expect(ran.expiresAt.getTime()).toBeLessThan(Date.now());
+    });
+
+    it('skips cancelled events in passHoldFor (042 R13)', async () => {
+      await ctx.prisma.event.update({
+        where: { id: seated.eventIds[1] },
+        data: { status: 'CANCELLED', cancelledAt: new Date() },
+      });
+      const h = await passHoldFor(ctx, seated, 'customer2', { section: '101', row: 1, seat: 2 });
+      expect(h.reservationIds).toHaveLength(2);
     });
   });
 
