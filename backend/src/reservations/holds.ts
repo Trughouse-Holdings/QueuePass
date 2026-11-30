@@ -18,6 +18,8 @@ export interface LiveHold extends SeatLabel {
   customerSub: string;
   tierId: string | null;
   seatId: string;
+  /** Spec 042 (research R3, R4): its reservation's pass hold; `null` for a single reservation. */
+  passHoldId: string | null;
 }
 
 /** A seat whose hold ended: the seat itself and its label as held. */
@@ -67,10 +69,11 @@ export async function liveHolds(tx: Tx, eventId: string): Promise<LiveHold[]> {
       seatSection: string;
       seatRow: number;
       seatNumber: number;
+      passHoldId: string | null;
     }[]
   >`
     SELECT h."id", h."reservationId", r."customerSub", r."tierId", h."seatId"::text AS "seatId",
-           h."seatSection", h."seatRow", h."seatNumber"
+           h."seatSection", h."seatRow", h."seatNumber", r."passHoldId"::text AS "passHoldId"
     FROM "SeatHold" h JOIN "SeatReservation" r ON r."id" = h."reservationId"
     WHERE h."eventId" = ${eventId}::uuid AND h."releasedAt" IS NULL`;
   return rows.map((h) => ({
@@ -82,7 +85,79 @@ export async function liveHolds(tx: Tx, eventId: string): Promise<LiveHold[]> {
     section: h.seatSection,
     row: h.seatRow,
     seat: h.seatNumber,
+    passHoldId: h.passHoldId,
   }));
+}
+
+/**
+ * Spec 042 research R4: whether the pass hold of the reservation `r` has ended: its row is marked
+ * ended, or one of its reservations ended before its time (an event cancel, an admin's change, a
+ * logout racing the hold). A run-out reservation ends at exactly its `expiresAt` and is not one:
+ * run-out reservations are `closeRunOut`'s, which ends them `EXPIRED`.
+ */
+export const PASS_HOLD_ENDED_SQL = Prisma.sql`
+  EXISTS (
+    SELECT 1 FROM "SeasonPassHold" ph
+    WHERE ph."id" = r."passHoldId"
+      AND (ph."endedAt" IS NOT NULL OR EXISTS (
+        SELECT 1 FROM "SeatReservation" sib
+        WHERE sib."passHoldId" = ph."id" AND sib."endedAt" IS NOT NULL
+          AND sib."endedAt" < sib."expiresAt")))`;
+
+/**
+ * Spec 042 research R4: ends `CLOSED` (no 2-minute wait) the event's live holds whose reservation
+ * belongs to a pass hold that has ended (`PASS_HOLD_ENDED_SQL`), the leftovers of a pass hold
+ * ended under another event's lock, and returns their seats to publish as open. Every locked path
+ * on an event calls it right after `closeRunOut`, so leftovers never refuse anyone.
+ */
+export async function closeEndedPassHolds(tx: Tx, eventId: string): Promise<FreedSeat[]> {
+  const rows = await tx.$queryRaw<
+    {
+      id: string;
+      seatId: string | null;
+      seatSection: string;
+      seatRow: number;
+      seatNumber: number;
+    }[]
+  >`
+    SELECT h."id", h."seatId"::text AS "seatId", h."seatSection", h."seatRow", h."seatNumber"
+    FROM "SeatHold" h JOIN "SeatReservation" r ON r."id" = h."reservationId"
+    WHERE h."eventId" = ${eventId}::uuid AND h."releasedAt" IS NULL
+      AND r."passHoldId" IS NOT NULL AND ${PASS_HOLD_ENDED_SQL}`;
+  await endHolds(tx, eventId, rows, 'CLOSED');
+  return rows.map((h) => ({
+    seatId: h.seatId,
+    section: h.seatSection,
+    row: h.seatRow,
+    seat: h.seatNumber,
+  }));
+}
+
+/**
+ * Spec 042 research R2, R4: ends the live pass hold rows `where` selects (over the alias `p`),
+ * first locking them in id order (`FOR UPDATE`, with `SKIP LOCKED` for the sweep, which leaves a
+ * row another statement is ending to that statement), so two statements ending several rows meet
+ * them in the same order. A run-out one ends at its `expiresAt`; any other at `greatest(now(),
+ * createdAt)`, since a pass hold made by a transaction that started after this one has a later
+ * `createdAt` than this one's `now()` (`season_pass_hold_ended_after_start`). Its reservations are
+ * left to the caller (`endHolds`, `closeEndedPassHolds`, `closeRunOut`). Returns the ended ids.
+ */
+export async function endPassHolds(
+  tx: Tx,
+  where: Prisma.Sql,
+  opts: { skipLocked?: boolean } = {},
+): Promise<string[]> {
+  const locked = await tx.$queryRaw<{ id: string }[]>`
+    SELECT p."id"::text AS "id" FROM "SeasonPassHold" p
+    WHERE p."endedAt" IS NULL AND ${where}
+    ORDER BY p."id" FOR UPDATE ${opts.skipLocked ? Prisma.sql`SKIP LOCKED` : Prisma.empty}`;
+  if (locked.length === 0) return [];
+  const ids = locked.map((p) => p.id);
+  await tx.$executeRaw`
+    UPDATE "SeasonPassHold"
+    SET "endedAt" = least("expiresAt", greatest(now(), "createdAt"))
+    WHERE "id" = ANY(${ids}::uuid[]) AND "endedAt" IS NULL`;
+  return ids;
 }
 
 /**
