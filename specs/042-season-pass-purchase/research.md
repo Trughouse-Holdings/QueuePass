@@ -108,7 +108,7 @@ Why no deadlock:
   … ORDER BY id FOR UPDATE` and then updates them, so two of them meet in the same order; the
   sweep adds `SKIP LOCKED` and leaves a row another statement is ending to that statement (review
   of this spec, finding 5). 041's `cancelSeason` (`seasons.service.ts` about 271–273) gets the
-  same ordered lock in T024.
+  same ordered lock in T025.
 
 So no cycle can form.
 
@@ -127,8 +127,9 @@ and a pass hold racing a single `reserveSeats` for the same seat at one event, a
 
 **Decision**: both may exist (041's per-kind index). The pass hold checks each event's live holds
 (after closing ended ones) and treats any live hold on the seat, the caller's own single one
-included, as taken (`409 SEAT_TAKEN`, `details.eventId`; the message says "in your cart" when it is
-the caller's own). The single reservation is untouched and stays in the cart. Single-ticket paths
+included, as taken (`409 SEAT_TAKEN`, `details.eventId`; when it is the caller's own the message
+says "{seat} is in your cart for {event}: release it from your cart; you can hold it for a pass 2
+minutes later."). The single reservation is untouched and stays in the cart. Single-ticket paths
 change as 041 R7 lists, plus one case 041 missed: `reserveLocked` treats a seat in any pass hold,
 the caller's own included, as taken (`409 SEAT_TAKEN`, "… is in your season pass hold" when it is
 the caller's; today `others` skips the caller's holds, so the insert would hit
@@ -141,7 +142,9 @@ reservations only.
 
 The pass hold's own wait check (`SEAT_COOLDOWN`) looks at **both** kinds: a seat the customer just
 released from the cart, or from a replaced pass hold, waits 2 minutes for them, as `033` intends
-(the wait stops a customer from cycling one seat), and the reverse is not needed (single paths
+(the wait stops a customer from cycling one seat: without it a customer could keep a seat
+indefinitely by switching between a single hold and a pass hold; a default open to Mahdi's review),
+and the reverse is not needed (single paths
 ignore pass reservations, so a seat released from a pass hold doesn't wait for a single hold; the
 pass seat was open to all customers anyway).
 
@@ -159,12 +162,19 @@ reservation exists for the Season's events: blocks the common case for no reason
 and each of its reservations for an event not cancelled is live. Ending one:
 
 - **Bought, released, replaced** (pass paths, holding every event lock): `endHolds` per event with
-  `BOUGHT` or `RELEASED`, then `endedAt = now()` on the pass hold.
-- **Run out but not yet swept**: `season_pass_hold_one_live` is unique on `(customerSub, seasonId)
-  WHERE endedAt IS NULL`, with no expiry condition, so a run-out row would block the next hold. The
-  hold path, under its locks and before inserting, ends the caller's run-out pass hold for the
-  Season (`endedAt = expiresAt`); its reservations were already ended by `closeRunOut`. The tests
-  run with the sweep off, so they cover this path.
+  `BOUGHT` or `RELEASED`, then `endedAt = greatest(now(), "createdAt")` on the pass hold. Every
+  ending except a run-out uses `greatest(now(), "createdAt")`: a pass hold made by a transaction
+  that started after this one has a later `createdAt` than this one's `now()`, and `endedAt` before
+  `createdAt` fails `season_pass_hold_ended_after_start` (a 500); `holds.ts` `endHolds` guards the
+  same way. A run-out ends at `expiresAt`.
+- **Not live but not marked ended**: `season_pass_hold_one_live` is unique on `(customerSub,
+  seasonId) WHERE endedAt IS NULL`, with no expiry condition, so a stale row would block the next
+  hold: one that ran out before the sweep, or one whose reservation ended another way (logout in
+  another tab racing this hold, an event cancel). The hold path, under its locks and before
+  inserting, ends the caller's pass hold for the Season whenever the live rule above says it isn't
+  live: `endedAt = expiresAt` if it ran out, else `greatest(now(), "createdAt")`; its reservations
+  are ended by `closeRunOut` and `closeEndedPassHolds`. The tests run with the sweep off, so they
+  cover this path.
 - **Run out** (`hold-sweeper.ts`): each event's sweep already ends run-out reservations (all N of a
   pass hold share one `expiresAt`, set by one transaction's `now()`). After the per-event loop,
   `sweepOnce` ends run-out pass holds in one statement: `UPDATE "SeasonPassHold" SET "endedAt" =
@@ -180,13 +190,19 @@ and each of its reservations for an event not cancelled is live. Ending one:
   the live holds of reservations whose pass hold has ended, and returns their seats to publish as
   open. The sweep's `due` query also selects events with such reservations, so they end within a
   second even if nobody acts on the event (SC-005).
-- **Logout** (`releaseAllMine`): first end the caller's live pass holds (`endedAt = now()`, rows
-  locked in id order), then the existing per-event loop ends every live hold of the caller,
+- **Logout** (`releaseAllMine`): first, in a transaction of its own that takes no event lock and
+  commits before the loop starts, lock the caller's live pass hold rows in id order and end them
+  (`endedAt = greatest(now(), "createdAt")`); R2's proof needs that nothing takes an event lock
+  while holding a pass hold row. Then the existing per-event loop ends every live hold of the caller,
   single and pass, with `LOGOUT` (so the 2-minute wait applies, as `033` says for logout), and only
   then calls `closeEndedPassHolds` for other customers' leftovers; called before, it would end the
   caller's pass seats `CLOSED` and skip the wait.
 - **Season cancelled**: 041's `cancel` already ends them (no change).
 - **Season edited** (R7): ends them under the edit's own locks, as `cancel` does.
+
+A `holdSeasonSeat` naming the seat already in the caller's live pass hold (a retry after a lost
+answer) returns that pass hold unchanged, `200`, with the same `expiresAt`: no replace, so no
+release, no 2-minute wait and no new timer.
 
 Every reader of "my live pass hold" (`getMyPassHold`, the buy, the replacement) uses the live rule
 above, so a pass hold whose event was cancelled counts as ended at once, before its leftovers are
@@ -239,6 +255,13 @@ and the 4th is `429 BUY`; a single `reserveSeats` after 10 pass holds in the sam
   `available`, `requested: 1`; the type's own quantity and the event's capacity, as `createLocked`)
   are checked at buy only, under R2's locks.
 
+**Replay first** (S5 of this spec's second review): `buySeasonPass` takes `lockPass`, then looks up
+`(customerSub, requestId)` before any other rule, as `createLocked` does (`006` FR-005): a repeat
+after the sales end, after an event's cancellation or after the hold ended still returns the same
+pass (`200`); a different Season, ticket type or `holderName` with that id is `409
+REQUEST_ID_REUSED`. The seat is not compared: a seated buy names no seat, and after a buy there is no
+hold to compare with.
+
 Both counts run under the first event's lock (R2), so two concurrent buys by one customer can't
 both pass.
 
@@ -263,8 +286,12 @@ contract for the same outcome. Keep the hold-time price: the customer would pay 
 withdrew.
 
 General admission has no hold: a price change between loading the page and Buy charges the new
-price, shown in the confirmation (FR-023). Accepted for v1 (admins rarely reprice a Season on sale);
-listed in the PR as an open question.
+price. **Default, open to Mahdi's review: accepted for v1**, since payment is simulated, with two
+client measures: the general-admission Season page re-reads `getSeason` every 5 seconds, so the
+price shown stays current; and Pass bought says "The price changed to {price} before your purchase."
+when the pass's `totalPrice` differs from the price shown at Buy (parity SP13). Follow-up, not in
+042: an optional `expectedPrice` on `SeasonPassInput` (a MINOR contract change) refusing a mismatch,
+before payments are real. No new error code now.
 
 ## R8. Keeping the Season's map current: polling
 
@@ -312,27 +339,39 @@ budget; the implementer measures it on the demo Season.
 The Season tickets sub-tab lists only `salesOpen` Seasons (FR-002): a Season whose sales ended is
 reachable only by a kept link.
 
+The two answers for a cancelled Season differ on purpose: `getSeason` is `404` for customers (041:
+they see only Seasons on sale), while a hold or buy of a cancelled Season is `409
+SEASON_NOT_ON_SALE`, which tells a customer mid-purchase why it failed; the page then reads the
+Season, gets the `404`, and shows "This Season is no longer on sale." A draft is `404` for both, as
+customers never saw it.
+
 ## R10. General-admission Seasons
 
 **Decision**: the page shows a fieldset "Ticket type" with one radio per `Season.prices` entry
 (`tierName`, "{name}, ${price}"), the first chosen by default when there is only one; Name on
 tickets; the Total ("${price} for {n} events"); Buy pass. `buySeasonPass` gets `{holderName,
-tierName, requestId}`. Each event's ticket type of that name (case-insensitive, as 041 matches
+tierName, requestId}`. `SeasonPassInput.holderName` has `OrderInput.holderName`'s bounds
+(`maxLength: 400`, no `minLength`), so an empty or long name is `400 HOLDER_NAME_INVALID` (`MISSING`,
+`TOO_LONG`) for both, never `VALIDATION_FAILED` (contract 2.2.1). Each event's ticket type of that name (case-insensitive, as 041 matches
 names) supplies the order's `tierId`; capacity per R6. No map, no countdown, no hold.
 
 ## R11. The contract: 041's operations, descriptions made exact (2.2.0 → 2.2.1)
 
-**Decision**: no operation, schema, field or error code is added, removed or renamed. One
-response reference changes: `buySeasonPass`'s `400` becomes `OrderRejected` (which declares
-`HOLDER_NAME_INVALID`, as `createOrder`'s does) instead of `ValidationFailed`; the operation is
-still `x-planned`, so nothing served changes. The 042 operations' descriptions
+**Decision**: no operation, schema, field or error code is added, removed or renamed. Three
+details of the planned operations change: `buySeasonPass`'s `400` becomes `OrderRejected` (which
+declares `HOLDER_NAME_INVALID`, as `createOrder`'s does) instead of `ValidationFailed`;
+`holdSeasonSeat` gains a `200` (a retry of the same seat); `SeasonPassInput.holderName` takes
+`OrderInput.holderName`'s bounds. The operations are still `x-planned`, so nothing served changes. The 042 operations' descriptions
 (and `updateSeason`'s, `createOrder`'s, `reserveSeats`'s, and the Seasons paragraph) state what was
 ambiguous: the Season map's seat-state combination, `eventId` (the earliest event not cancelled)
 and `seq` (`0`); polling; replacing a pass hold; the lock covering every event; the limit counts;
 `TICKET_LIMIT_REACHED` on hold; `RESERVATION_REQUIRED`'s `expired` (and no `details.seats`); `HOLDER_NAME_INVALID` and
 `REQUEST_ID_REUSED` on the buy; `TICKET_LIMIT_REACHED`'s full details on the hold; a draft is `404`
 for hold and buy, as `getSeason`; the caller's run-out pass hold never blocks a new one;
-`reserveSeats` treats a seat in any pass hold as taken; the split in exact decimals;
+`reserveSeats` treats a seat in any pass hold as taken; a retried hold of the same seat returns it
+unchanged (`200`); the hold's 2-minute wait counts both kinds of reservation; the buy's replay comes
+first; `SeasonPassInput.holderName` bounded as `OrderInput`'s; the map's state order as `038`'s;
+the split in exact decimals;
 the whole pass hold ending on an event cancel; `updateSeason` ending pass holds; `SEASON_PRESALE`
 named on `createOrder` and `reserveSeats`. The exact patch is in
 [contracts/openapi-2.2.1.diff](./contracts/openapi-2.2.1.diff) and applied in this spec PR, with
@@ -384,8 +423,9 @@ helpers through the API.
 - A sub-tab nav `<nav aria-label="Events view" class="subtabs">` under the Events heading on `/`,
   `/events` and `/events/seasons`, two links with `aria-current="page"` on the current one.
 - React: `pages/SeasonTickets.tsx`, `pages/SeasonPage.tsx`, `components/SeasonPassBox.tsx`,
-  `components/EventsTabs.tsx`, `components/HolderNameField.tsx` (extracted from `GetTickets.tsx`
-  and `Cart.tsx`, which then use it), `season-groups.ts` (pure grouping), `use-pass-hold.ts`,
+  `components/EventsTabs.tsx`, `components/HolderNameField.tsx` (new, used by `SeasonPassBox`
+  only; the inline fields of `GetTickets.tsx` and `Cart.tsx` are left alone, as #188 also edits
+  them), `season-groups.ts` (pure grouping), `use-pass-hold.ts`,
   `use-season-map.ts` (polling); `GetTickets.tsx` presale notice; `MyTickets.tsx` Season pass entry.
 - Rust: `core/src/seasons.rs` (grouping, page state, texts), `core/src/pass_hold.rs`
   (countdown, refusal texts, buy rules), API ops in `core/src/api/`; `app/src/pages/season_tickets.rs`,
@@ -395,12 +435,15 @@ helpers through the API.
 
 ## R15. #188 and merge conflicts
 
-**Decision**: if PR #188 is merged when the implementation starts, use its `NAME_NEEDED_TO_BUY` /
-`nameNeededToBuy` (TS) and `NAME_NEEDED_TO_BUY` / `name_needed_to_buy` (Rust) and the
-`.btn:disabled` style. If not, add the same names, text and rule in the same files as #188 does, in
-the React session only for `packages/shared/` and the Rust session only for
-`customer-rust-app/core/src/holder_name.rs`, and note in the implementation PR that #188 will then
-conflict trivially (identical lines).
+**Decision**: plan for PR #188 staying unmerged (its test job fails and its work stopped). A
+**Phase 0** commit on `042-season-pass-purchase-impl`, made before sessions A, B and C branch, adds
+what 042 needs from it, in #188's files and words: `NAME_NEEDED_TO_BUY` and `nameNeededToBuy` in
+`packages/shared/src/holder-name.ts` with its test; `NAME_NEEDED_TO_BUY`, `name_needed_to_buy` and
+`HolderNameField::needed_to_buy` in `customer-rust-app/core/src/holder_name.rs` with the test that
+reads the TS text; and the `.btn:disabled` rule (and `:hover`/`:active` skipping `:disabled`) in
+`packages/shared/src/web/theme.css`, which no session owns. B and C then don't depend on each other.
+If #188 merges first, Phase 0 shrinks to nothing. Either way the implementation PR notes that #188
+will conflict trivially (identical lines).
 
 041's implementation edited `customer-rust-app/core/tests/*` (test data for `Event.season`,
 `singleSalesOpenAt`, `Order.seasonPass`) and `buy.rs`; 042's Rust session builds on `main` after
@@ -428,11 +471,12 @@ The sales-ended Season is put on sale with its sales ending a few seconds later,
 waits for that before the route loop, so it never changes during a comparison. The held-seat step
 holds a different seat at each width and releases it at the end of the step, so no hold runs out
 or waits between the two apps' reads (as the existing seated step uses seats 9 and 10). The
-sub-tab lists every Season on sale, as `/venues` lists every venue; both apps read it at the same
-moment, as for `/venues`.
+sub-tab lists every Season on sale, as `/venues` lists every venue, and other tests' Seasons come
+and go on the shared stack, so S11's reload-until-same rule for `/venues` (`040-same-layout.spec.ts`
+about line 131, `path === '/venues'`) is extended to `/events/seasons`.
 
 ## R17. Versions
 
-**Decision**: contract 2.2.0 → **2.2.1** (descriptions and one response reference, R11). Constitution 3.12.1 → **3.12.2**
+**Decision**: contract 2.2.0 → **2.2.1** (descriptions and three details of planned operations, R11). Constitution 3.12.1 → **3.12.2**
 (PATCH): row `042` restates its scope with Mahdi's decisions (no cart, "Season pass" in My tickets,
 the Other group, general admission, the pass hold's lifecycle); the next free number stays `043`.

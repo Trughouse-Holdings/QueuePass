@@ -26,7 +26,7 @@ Mahdi's decisions there (2026-11-30); spec 041 and its merged code; the independ
   implementation PR.
 - **Browser tests** (R16): buy a pass and admit one of its tickets at the Ticket Booth, the
   grouping, the presale notice; all `@customer`; `040 S11` gains the Season routes.
-- **Contract 2.2.1** (R11, this PR): descriptions and one response reference, exact patch
+- **Contract 2.2.1** (R11, this PR): descriptions and three details of planned operations, exact patch
   committed; **Nate reviews**.
 - **Constitution 3.12.2** (R17, this PR): roadmap row 042 restated with Mahdi's decisions.
 
@@ -117,7 +117,7 @@ backend/
     └── integration/passes*.e2e-spec.ts, presale.e2e-spec.ts, rate-limits.pass.e2e-spec.ts  # impl A
 contracts/openapi.yaml                           # spec PR: 2.2.1; impl A removes the '042' markers
 packages/shared/src/api-schema.ts                # spec PR: regenerated; impl A regenerates after markers
-packages/shared/src/holder-name.ts               # impl B, only if #188 is not merged (R15)
+packages/shared/src/holder-name.ts, web/theme.css  # impl Phase 0, before the sessions (#188's pieces, R15)
 customer-app/src/                                # impl B
 ├── App.tsx                                      # routes /events/seasons, /events/seasons/:id
 ├── components/EventsTabs.tsx, SeasonPassBox.tsx, PassConfirmation.tsx, GetTickets.tsx (presale)
@@ -126,7 +126,7 @@ customer-app/src/                                # impl B
 └── styles.css                                   # .subtabs, .season-card
 customer-app/test/                               # impl B: season-tickets, season-page, pass-box, presale, my-tickets
 customer-rust-app/                               # impl C
-├── core/src/seasons.rs, pass_hold.rs, api/ (ops), holder_name.rs (only if #188 not merged)
+├── core/src/seasons.rs, pass_hold.rs, api/ (ops), holder_name.rs (Phase 0)
 ├── core/tests/seasons.rs, pass_hold.rs
 └── app/src/routes.rs, pages/season_tickets.rs, season_page.rs, pages/event_list.rs, my_tickets.rs,
     components/events_tabs.rs, season_pass_box.rs, pass_confirmation.rs, get_tickets/ (presale)

@@ -92,11 +92,24 @@ are still to be ticked in the proposal doc; the comment is the record.
   checked per event at buy (`SOLD_OUT` naming the event) (research R10).
 - Q: API shape? → A: **041's planned operations, unchanged in shape.** Their descriptions were
   ambiguous on several points, so this spec PR carries a small contract update (descriptions, and
-  `buySeasonPass`'s `400` pointing at `OrderRejected` for `HOLDER_NAME_INVALID`)
+  three details of the planned operations: `buySeasonPass`'s `400` pointing at `OrderRejected`,
+  `holdSeasonSeat`'s `200` for a retry, `SeasonPassInput.holderName` bounded as `OrderInput`'s)
   **2.2.0 → 2.2.1** (contracts/README.md, exact patch in `contracts/openapi-2.2.1.diff`) for
   **Nate to review**: the Season map's `eventId`, `seq` and seat-state rule; replacing a pass hold;
   the limit counts; `RESERVATION_REQUIRED`'s `expired`; the presale refusal named on `createOrder`
   and `reserveSeats` (research R11).
+
+### Defaults for the spec PR's two open questions (open to Mahdi's review)
+
+- Q: A general-admission Season repriced between page load and Buy? → A: **Default: accepted for
+  v1** (payment is simulated). The page re-reads the Season every 5 seconds so the price shown stays
+  current, and the confirmation says so when the price charged differs from the one shown. Follow-up
+  (not in 042): an optional `expectedPrice` on `buySeasonPass`, a MINOR contract change, refusing a
+  mismatch before payments are real. No new error code now (research R7).
+- Q: A seat in the customer's own cart, wanted for a pass? → A: **Default: release it, then wait 2
+  minutes.** Dropping the wait would let a customer keep a seat indefinitely by switching between a
+  single hold and a pass hold. The refusal says: "release it from your cart; you can hold it for a
+  pass 2 minutes later" (research R3).
 
 ### Points from the independent review of 041 (2026-11-30)
 
@@ -263,7 +276,8 @@ the event page in either app shows the notice and the link.
 ### Edge Cases
 
 - **A single reservation for one of the events**: kept, still in the cart; the pass hold is
-  separate; the reserved seat is taken for a pass, even for its own customer.
+  separate; the reserved seat is taken for a pass, even for its own customer, and the refusal says:
+  release it from your cart; you can hold it for a pass 2 minutes later.
 - **Two customers click the same seat at once**: exactly one gets the pass hold; the other is
   refused naming the event, and nothing is held for them. Two customers holding different seats of
   the same Season never wait on each other beyond the event locks, and never deadlock.
@@ -327,11 +341,13 @@ the event page in either app shows the notice and the link.
 - **FR-006**: A pass hold MUST hold the chosen seat at every event of the Season not cancelled, as
   one seat reservation per event grouped by one pass hold with one 5-minute timer, all or nothing:
   if the seat is not open at any event (sold, held by anyone including the caller's own single
-  reservation, off sale, or waiting for this customer), nothing is held and the refusal names the
-  event.
+  reservation, off sale, or waiting for this customer: the 2-minute wait counts a seat that left
+  any of the caller's reservations for that event, single or pass, released, run out or on logout,
+  less than 2 minutes ago), nothing is held and the refusal names the event.
 - **FR-007**: A customer MUST have at most one live pass hold per Season; holding another seat MUST
   replace it in the same step (the old one ends released, its seat waiting 2 minutes for them), and
-  a refused replacement MUST leave the old hold unchanged.
+  a refused replacement MUST leave the old hold unchanged. Holding the seat already in the caller's
+  live pass hold (a retry) MUST return that hold unchanged, with the same end time.
 - **FR-008**: A pass hold and a pass purchase MUST lock the Season row `FOR SHARE` and then every
   event of the Season, cancelled ones included, `FOR UPDATE` in event-id order, and write nothing
   before every lock is held; statements ending several pass holds MUST lock them in id order; under
@@ -437,8 +453,8 @@ Defined by 041 (data-model.md there); 042 writes them.
   Seasons on sale.
 - Season tickets has no search or filters in v1; the lists are short.
 - The seat map's polling cost is acceptable for Seasons of up to 50 events (research R8).
-- PR #188 (#182) may or may not be merged when the implementation starts; the implementation uses
-  its shared text and rule if merged, else adds them as #188 does (plan).
+- PR #188 (#182) is not merged and may stay so; the implementation's Phase 0 adds the pieces 042
+  needs from it in #188's files and words (research R15).
 
 ## Out of Scope
 
