@@ -146,9 +146,7 @@ describe('Spec 042 routes (SP1, R14)', () => {
     const { calls } = everyRoute();
     // Any Season list will do; the route must not read an event called "seasons".
     renderCustomer({ at: '/events/seasons' });
-    expect(
-      await screen.findByRole('navigation', { name: 'Events view' }),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole('navigation', { name: 'Events view' })).toBeInTheDocument();
     await vi.waitFor(() => expect(calls.some((c) => c.path === '/seasons')).toBe(true));
     expect(calls.some((c) => c.path === '/events/seasons')).toBe(false);
     expect(screen.queryByText('This event is no longer available.')).toBeNull();

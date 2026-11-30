@@ -1,6 +1,14 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { screen, within } from '@testing-library/react';
-import { event, json, renderCustomer, season, stubApi, venue, fixTimeBeforeFixtures } from './helpers';
+import {
+  event,
+  json,
+  renderCustomer,
+  season,
+  stubApi,
+  venue,
+  fixTimeBeforeFixtures,
+} from './helpers';
 
 // Fixed-date fixtures, so the time is fixed before them (spec 030 T011).
 fixTimeBeforeFixtures();
@@ -21,23 +29,26 @@ const routes = (seasons: unknown = [season()]) =>
 const tabs = () => screen.findByRole('navigation', { name: 'Events view' });
 
 describe('the Events sub-tabs (SP1)', () => {
-  it.each(['/', '/events'])('marks Single tickets current on %s, with the list unchanged', async (at) => {
-    routes();
-    renderCustomer({ at });
-    const nav = await tabs();
-    expect(nav).toHaveClass('subtabs');
-    const single = within(nav).getByRole('link', { name: 'Single tickets' });
-    const seasons = within(nav).getByRole('link', { name: 'Season tickets' });
-    expect(single).toHaveAttribute('href', '/events');
-    expect(single).toHaveAttribute('aria-current', 'page');
-    expect(single).toHaveClass('subtab', 'subtab--active');
-    expect(seasons).toHaveAttribute('href', '/events/seasons');
-    expect(seasons).not.toHaveAttribute('aria-current');
-    expect(seasons).not.toHaveClass('subtab--active');
-    // The rest of /events is unchanged: the filters and the event list.
-    expect(await screen.findByRole('list', { name: 'Events' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 1, name: 'Events' })).toBeInTheDocument();
-  });
+  it.each(['/', '/events'])(
+    'marks Single tickets current on %s, with the list unchanged',
+    async (at) => {
+      routes();
+      renderCustomer({ at });
+      const nav = await tabs();
+      expect(nav).toHaveClass('subtabs');
+      const single = within(nav).getByRole('link', { name: 'Single tickets' });
+      const seasons = within(nav).getByRole('link', { name: 'Season tickets' });
+      expect(single).toHaveAttribute('href', '/events');
+      expect(single).toHaveAttribute('aria-current', 'page');
+      expect(single).toHaveClass('subtab', 'subtab--active');
+      expect(seasons).toHaveAttribute('href', '/events/seasons');
+      expect(seasons).not.toHaveAttribute('aria-current');
+      expect(seasons).not.toHaveClass('subtab--active');
+      // The rest of /events is unchanged: the filters and the event list.
+      expect(await screen.findByRole('list', { name: 'Events' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { level: 1, name: 'Events' })).toBeInTheDocument();
+    },
+  );
 
   it('keeps no filters on Single tickets', async () => {
     routes();
@@ -95,7 +106,9 @@ describe('the Season tickets list (SP2, SP3)', () => {
       'href',
       '/events/seasons/b2',
     );
-    expect(within(card).getByText('Season ticket: 3 home games at Alpha Arena')).toBeInTheDocument();
+    expect(
+      within(card).getByText('Season ticket: 3 home games at Alpha Arena'),
+    ).toBeInTheDocument();
     expect(within(card).getByText('Pass price').tagName).toBe('DT');
     expect(within(card).getByText('$120.00').tagName).toBe('DD');
     expect(within(card).getByText('Pass sales end').tagName).toBe('DT');
