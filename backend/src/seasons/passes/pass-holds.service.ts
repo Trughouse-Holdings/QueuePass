@@ -211,8 +211,8 @@ export class PassHoldsService {
     const { freed, current } = await closeForPass(tx, locks, sub);
 
     // 2. A retry of the seat already held gets that pass hold back, unchanged (FR-007).
-    const seat = season.layoutId ? await this.seatOf(tx, season, dto) : null;
-    if (current && seat && current.seatId === seat.seatId) {
+    const named = season.layoutId ? await this.findSeat(tx, season.layoutId, dto) : null;
+    if (current && named && current.seatId === named.seatId) {
       return {
         result: { status: HttpStatus.OK, passHold: await readPassHold(tx, current.id) },
         published: await publishable(tx, locks, freed, null),
@@ -221,11 +221,12 @@ export class PassHoldsService {
 
     // 3. The Season (FR-015), general admission, the passes per customer (FR-014).
     assertSelling(locks);
-    if (!season.layoutId || !seat) {
+    if (!season.layoutId) {
       throw badSeats(
         `${season.name} is general admission: it has no seats to hold. Buy its pass by ticket type.`,
       );
     }
+    const seat = named ?? (await this.notInLayout(tx, season.layoutId, dto));
     await assertPassLimit(tx, season, sub);
 
     // 4. The seat at every event not cancelled, all or nothing (FR-006), and each event's limit.
@@ -302,7 +303,13 @@ export class PassHoldsService {
         seats: [label],
       });
     }
-    const held = (await liveHolds(tx, event.id)).find((h) => h.seatId === seat.seatId);
+    // Any live hold of the seat at the event, after closeRunOut and closeEndedPassHolds.
+    const [held] = await tx.$queryRaw<{ customerSub: string; passHoldId: string | null }[]>`
+      SELECT r."customerSub", r."passHoldId"::text AS "passHoldId"
+      FROM "SeatHold" h JOIN "SeatReservation" r ON r."id" = h."reservationId"
+      WHERE h."eventId" = ${event.id}::uuid AND h."seatId" = ${seat.seatId}::uuid
+        AND h."releasedAt" IS NULL
+      LIMIT 1`;
     if (held) {
       const inCart = held.customerSub === sub && held.passHoldId === null;
       throw conflict(
@@ -325,8 +332,12 @@ export class PassHoldsService {
     }
   }
 
-  /** The named seat of the Season's layout, with its labels and level, or `400`. */
-  private async seatOf(tx: Tx, season: PassSeason, dto: PassHoldInputDto): Promise<ResolvedSeat> {
+  /** The named seat of the Season's layout, with its labels and level, or `null`. */
+  private async findSeat(
+    tx: Tx,
+    layoutId: string,
+    dto: PassHoldInputDto,
+  ): Promise<ResolvedSeat | null> {
     const c = dto.seat;
     const [seat] = await tx.$queryRaw<ResolvedSeat[]>`
       SELECT s."id"::text AS "seatId", sec."id"::text AS "sectionId", sec."name" AS "section",
@@ -336,10 +347,15 @@ export class PassHoldsService {
       JOIN "SeatRow" r ON r."sectionId" = sec."id" AND r."number" = ${c.row}::int
       JOIN "Seat" s ON s."rowId" = r."id" AND s."number" = ${c.seat}::int
       JOIN "PriceLevel" pl ON pl."id" = ${SEAT_LEVEL_SQL}
-      WHERE sec."id" = ${c.sectionId}::uuid AND sec."layoutId" = ${season.layoutId}::uuid`;
-    if (seat) return seat;
+      WHERE sec."id" = ${c.sectionId}::uuid AND sec."layoutId" = ${layoutId}::uuid`;
+    return seat ?? null;
+  }
+
+  /** `400` for a seat `findSeat` did not find, saying whether its section is of the layout. */
+  private async notInLayout(tx: Tx, layoutId: string, dto: PassHoldInputDto): Promise<never> {
+    const c = dto.seat;
     const section = await tx.section.findFirst({
-      where: { id: c.sectionId, layoutId: season.layoutId! },
+      where: { id: c.sectionId, layoutId },
       select: { name: true },
     });
     throw badSeats(
