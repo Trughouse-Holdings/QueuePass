@@ -424,10 +424,23 @@ Decisions the implementation made where the spec left a choice, recorded as the 
 - The second independent review: while a buy's outcome is unknown (or its request is in flight),
   a change of the name or ticket type starts no new purchase, and Check again sends the first
   request again as it was (body and request id), in both apps' pass box (`usePurchase`,
-  `PassBuy::body`); else a changed name could buy a second general-admission pass. Get tickets and
-  the cart swap their form for the unknown outcome, so they can't meet it. A retried hold of the
-  seat already held is refused once the Season is off sale or its pass sales have ended (the Season
-  check now comes before the retry). Its finding 2 is a follow-up issue.
+  `PassBuy::body`); else a changed name could buy a second general-admission pass. A retried hold
+  of the seat already held is refused once the Season is off sale or its pass sales have ended (the
+  Season check now comes before the retry). Its finding 2 is a follow-up issue (#200).
+- The third review (of that fix): Get tickets and the cart swap their form for the unknown outcome,
+  but their form stays open while the request is in flight, so in the Rust app a name changed then
+  could still start a new purchase (`Buy::reset` had no guard), and the Rust cart's Check again
+  rebuilt its body from the page and the seats read since (same id, another body: 409
+  REQUEST_ID_REUSED). Now `Buy::reset` is ignored while confirming or unknown and `Buy::body`
+  sends the first body again, as `PassBuy`; the cart uses it too, and its name stays editable. In
+  both apps Get tickets' name, quantity and ticket type are disabled while a buy is confirming,
+  and the pass box's name and ticket type while it is confirming or its outcome unknown. If a
+  Season read drops the type sent while the outcome is unknown, the general-admission box shows
+  the type left (and its total) though Check again buys the one sent; nothing is bought twice and
+  Pass bought shows the price charged. Pass bought compares the
+  price charged with the one shown when the buy was first sent, so Check again after another type
+  was picked says no false "The price changed". A request id lost by leaving the page is older
+  than 042 (#202).
 - T057 stays open for its hand walk of quickstart S1–S10 in both apps: this PC can't build the
   app images for a running stack. Everything else in it is done: `npm run ci` three times, the
   Backend suite in UTC, Los Angeles and Honolulu, and the e2e suite in both Customer projects on

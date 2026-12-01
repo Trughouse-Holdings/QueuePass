@@ -211,15 +211,17 @@ describe('unknown outcome (edge case; FR-006)', () => {
 });
 
 describe('unknown outcome: what is changed meanwhile (042 review)', () => {
-  // The pass box keeps its fields beside the unknown outcome (pass-box.test.tsx); Get tickets
-  // swaps its form for the outcome, so nothing bought can change before Check again.
-  it('offers no form while the outcome is unknown, and Check again repeats the first request', async () => {
+  it('a name edited while the order is in flight changes nothing: the fields are disabled, the form gives way to the unknown outcome, and Check again repeats the first request', async () => {
     let first = true;
+    let answer: (r: Response) => void = () => undefined;
     const { calls } = stubApi(
       routes({ ticketsLeft: 5 }, () => {
         if (first) {
           first = false;
-          throw new TypeError('Failed to fetch');
+          // Answered by the test, while the order is in flight.
+          return new Promise<Response>((resolve) => {
+            answer = resolve;
+          }) as unknown as Response;
         }
         return json(order(), 200);
       }),
@@ -227,6 +229,11 @@ describe('unknown outcome: what is changed meanwhile (042 review)', () => {
     renderCustomer({ at: '/events/e1' });
 
     await confirm();
+    const field = await screen.findByRole('textbox', { name: 'Name on tickets' });
+    await vi.waitFor(() => expect(field).toBeDisabled());
+    expect(screen.getByRole('combobox', { name: 'Quantity' })).toBeDisabled();
+    fireEvent.change(field, { target: { value: 'Someone Else' } });
+    answer(json({ error: { code: 'INTERNAL', message: 'x' } }, 500));
     const notice = await screen.findByRole('alert');
     expect(notice).toHaveTextContent("We couldn't confirm whether your order went through.");
     expect(screen.queryByRole('textbox', { name: 'Name on tickets' })).toBeNull();
@@ -235,5 +242,6 @@ describe('unknown outcome: what is changed meanwhile (042 review)', () => {
     await screen.findByRole('region', { name: 'Order confirmed' });
     const [a, b] = calls.filter((c) => c.method === 'POST');
     expect(b!.body).toEqual(a!.body);
+    expect((a!.body as { holderName: string }).holderName).toBe('Jordan Lee');
   });
 });

@@ -15,8 +15,8 @@ use customer_rust_core::{
     buy::{RateLimitedAction, Waits},
     holder_name::HolderNameField as NameField,
     pass_hold::{
-        Effects, NO_SEAT, PASS_NEEDS_NAME_ID, PassBox, PassBuy, PassOutcome, buy_button_text,
-        buy_enabled, needs_name, pass_body,
+        Effects, NO_SEAT, PASS_NEEDS_NAME_ID, PassBox, PassBuy, PassOutcome, PassPhase,
+        buy_button_text, buy_enabled, needs_name, pass_body,
     },
     seasons::{ga_total, ticket_type_choices},
 };
@@ -129,6 +129,13 @@ impl PassState {
             false,
         );
         state
+    }
+
+    /// Spec 042 review: while a buy is confirming or its outcome unknown, what it buys is fixed
+    /// (the name and ticket type can't change).
+    pub fn locked(&self) -> bool {
+        self.buy
+            .with(|b| matches!(b.phase(), PassPhase::Confirming { .. } | PassPhase::Unknown))
     }
 
     /// The seated map's refresh and the hold read, once the map's polls exist.
@@ -286,11 +293,15 @@ impl PassState {
             }
             match outcome {
                 PassOutcome::Done => {
-                    let pass = self.buy.with_untracked(|b| b.done().cloned());
+                    // The price shown when the buy was first sent (Check again keeps it), so
+                    // SP13's price-changed line compares what was on screen then.
+                    let (pass, first_shown) = self.buy.with_untracked(|b| {
+                        (b.done().cloned(), b.shown_price().map(str::to_string))
+                    });
                     if let Some(pass) = pass {
                         self.bought.set(Some(Bought {
                             pass,
-                            shown_price: Some(shown),
+                            shown_price: first_shown.or(Some(shown)),
                         }));
                     }
                 }
@@ -465,6 +476,7 @@ pub fn SeasonPassBox(state: PassState) -> impl IntoView {
             <HolderNameField
                 field=state.name
                 on_input=Callback::new(move |()| state.buy.update(PassBuy::reset))
+                disabled=Signal::derive(move || state.locked())
             />
             {actions(state, true)}
         }
@@ -530,6 +542,7 @@ pub fn GeneralPassForm(state: PassState) -> impl IntoView {
                                         .tier
                                         .with(|t| t.as_deref() == Some(checked_name.as_str()))
                                 }
+                                disabled=move || state.locked()
                                 on:change=move |_| {
                                     state.tier.set(Some(name.clone()));
                                     state.buy.update(PassBuy::reset);
@@ -545,6 +558,7 @@ pub fn GeneralPassForm(state: PassState) -> impl IntoView {
         <HolderNameField
             field=state.name
             on_input=Callback::new(move |()| state.buy.update(PassBuy::reset))
+            disabled=Signal::derive(move || state.locked())
         />
         {move || total().map(|t| view! { <p>{t}</p> })}
         {actions(state, false)}

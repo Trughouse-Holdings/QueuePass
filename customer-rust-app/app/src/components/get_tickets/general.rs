@@ -12,7 +12,7 @@ use customer_rust_core::availability::{
     total_line, unit_price,
 };
 use customer_rust_core::buy::{
-    BuyOutcome, RateLimitedAction, confirm_button_text, order_body, refusal_message,
+    BuyOutcome, BuyPhase, RateLimitedAction, confirm_button_text, order_body, refusal_message,
 };
 use customer_rust_core::holder_name::HolderNameField as NameField;
 use leptos::{html, prelude::*, task::spawn_local};
@@ -110,12 +110,16 @@ impl Form {
             return;
         };
         let tier = self.tier.get_untracked();
-        let body = order_body(
+        let fresh = order_body(
             tier.as_ref(),
             &self.name.with_untracked(|n| n.value().to_string()),
             untrack(|| form.count()),
             &request_id,
         );
+        // Check again sends the first request again, as it was (spec 042 review).
+        let Some(body) = panel.buy.try_update(|b| b.body(fresh)) else {
+            return;
+        };
         let id = panel.event.with_value(|e| e.id.to_string());
         let api = self.api.get_value();
         spawn_local(async move {
@@ -155,6 +159,12 @@ impl Form {
                 .waits
                 .with(|w| w.get(RateLimitedAction::Buy).is_some())
         };
+        // Spec 042 review: while the order is being confirmed, what it buys can't be changed.
+        let confirming = move || {
+            panel
+                .buy
+                .with(|b| matches!(b.phase(), BuyPhase::Confirming { .. }))
+        };
         let can = move || {
             let price = form.price();
             let left_now = panel.availability.with(|a| {
@@ -187,7 +197,7 @@ impl Form {
                                         name="tier"
                                         value=tid.to_string()
                                         prop:checked=move || form.tier.get() == Some(tid)
-                                        disabled=n == 0
+                                        disabled=move || n == 0 || confirming()
                                         on:change=move |_| form.choose(|| form.tier.set(Some(tid)))
                                     />
                                     " "
@@ -248,11 +258,13 @@ impl Form {
             <HolderNameField
                 field=form.name
                 on_input=Callback::new(move |()| panel.buy.update(|b| b.reset()))
+                disabled=Signal::derive(confirming)
             />
             <label>
                 "Quantity "
                 <select
                     prop:value=move || form.count().to_string()
+                    disabled=confirming
                     on:change=move |ev| {
                         let n = event_target_value(&ev).parse().unwrap_or(1);
                         form.choose(|| form.quantity.set(n));

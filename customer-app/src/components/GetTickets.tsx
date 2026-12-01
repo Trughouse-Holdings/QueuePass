@@ -469,6 +469,9 @@ export function GetTickets({
     nameProblem === null &&
     phase.kind === 'choosing';
 
+  // Spec 042 review: while an order is being confirmed, what it buys can't be changed (the form
+  // gives way to the unknown outcome if its answer is lost, and Check again repeats it as sent).
+  const confirming = phase.kind === 'confirming';
   const choose = (change: () => void): void => {
     change();
     buyer.reset();
@@ -650,7 +653,7 @@ export function GetTickets({
                   name="tier"
                   value={t.id}
                   checked={tierId === t.id}
-                  disabled={tierLeft(t.id) === 0}
+                  disabled={tierLeft(t.id) === 0 || confirming}
                   onChange={() => choose(() => setTierId(t.id))}
                 />{' '}
                 {tierLeft(t.id) === 0
@@ -676,6 +679,7 @@ export function GetTickets({
             Quantity{' '}
             <select
               value={Math.min(quantity, maxQuantity)}
+              disabled={confirming}
               onChange={(e) => choose(() => setQuantity(Number(e.target.value)))}
             >
               {Array.from({ length: maxQuantity }, (_, i) => i + 1).map((n) => (
@@ -726,6 +730,7 @@ export function GetTickets({
             nameError !== null ? 'holder-name-hint holder-name-error' : 'holder-name-hint'
           }
           aria-invalid={nameError !== null ? true : undefined}
+          disabled={confirming}
           onChange={(e) => choose(() => setHolderName(e.target.value))}
           onBlur={() => setNameTouched(true)}
         />

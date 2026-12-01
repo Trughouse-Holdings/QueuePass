@@ -443,9 +443,11 @@ describe('Buy pass (SP9, SP12, SP13)', () => {
     await typeName();
     fireEvent.click(await buyButton());
     await screen.findByText("We couldn't confirm whether your order went through.");
+    expect(await nameField()).toBeDisabled();
     await typeName('Someone Else');
     fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
-    expect(await screen.findByRole('region', { name: 'Pass bought' })).toBeInTheDocument();
+    const bought = await screen.findByRole('region', { name: 'Pass bought' });
+    expect(within(bought).queryByText(/The price changed/)).toBeNull();
     const [a, b] = posts(calls, '/seasons/sea1/passes');
     expect(b.body).toEqual(a.body);
     expect(b.body).toEqual({ holderName: 'Jordan Lee', requestId: expect.any(String) });
@@ -665,10 +667,14 @@ describe('general admission (SP11)', () => {
     await typeName();
     fireEvent.click(await buyButton());
     await screen.findByText("We couldn't confirm whether your order went through.");
+    expect(within(types).getByRole('radio', { name: 'General, $300.00' })).toBeDisabled();
+    expect(await nameField()).toBeDisabled();
     fireEvent.click(within(types).getByRole('radio', { name: 'General, $300.00' }));
     await typeName('Someone Else');
     fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
-    expect(await screen.findByRole('region', { name: 'Pass bought' })).toBeInTheDocument();
+    const bought = await screen.findByRole('region', { name: 'Pass bought' });
+    // The price compared is the one shown when the buy was first sent ($500.00): no change said.
+    expect(within(bought).queryByText(/The price changed/)).toBeNull();
     const [a, b] = posts(calls, '/seasons/sea1/passes');
     expect(b.body).toEqual(a.body);
     expect(b.body).toEqual({
@@ -676,6 +682,48 @@ describe('general admission (SP11)', () => {
       tierName: 'Floor',
       requestId: expect.any(String),
     });
+  });
+
+  it('Check again still repeats the first request when its type is gone from the Season read since', async () => {
+    fakeClock();
+    let first = true;
+    let seasonReads = 0;
+    const both = ga([
+      { tierName: 'Floor', price: '500.00' },
+      { tierName: 'General', price: '300.00' },
+    ]);
+    const generalOnly = ga([{ tierName: 'General', price: '300.00' }]);
+    const { calls } = setup(
+      {
+        'POST /seasons/sea1/passes': () => {
+          if (first) {
+            first = false;
+            throw new TypeError('Failed to fetch');
+          }
+          return json(
+            pass({ seat: null, levelName: null, tierName: 'Floor', totalPrice: '500.00' }),
+            200,
+          );
+        },
+      },
+      passBackend(),
+      () => json(seasonReads++ === 0 ? both : generalOnly),
+    );
+    renderCustomer({ at: '/events/seasons/sea1' });
+    const types = await screen.findByRole('group', { name: 'Ticket type' });
+    fireEvent.click(within(types).getByRole('radio', { name: 'Floor, $500.00' }));
+    await typeName();
+    fireEvent.click(await buyButton());
+    await screen.findByText("We couldn't confirm whether your order went through.");
+    // The Season is read again: Floor is gone from it.
+    await advance(5_100);
+    expect(screen.queryByRole('radio', { name: 'Floor, $500.00' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+    const bought = await screen.findByRole('region', { name: 'Pass bought' });
+    // $500.00 was shown when the buy was first sent and is charged: no change said.
+    expect(within(bought).queryByText(/The price changed/)).toBeNull();
+    const [a, b] = posts(calls, '/seasons/sea1/passes');
+    expect(b.body).toEqual(a.body);
   });
 
   it('offers the ticket type, Name on tickets and the total, and buys by type name', async () => {

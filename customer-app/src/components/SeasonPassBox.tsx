@@ -118,6 +118,10 @@ export function SeasonPassBox({
   const { reset } = buyer;
   // A new hold is a new purchase (a new request id).
   useEffect(() => reset(), [hold?.id, reset]);
+  // Spec 042 review: while a buy is confirming or its outcome unknown, what it buys is fixed, and
+  // Check again compares the price charged with the price shown when it was first sent.
+  const locked = phase.kind === 'confirming' || phase.kind === 'unknown';
+  const shownAtSend = useRef<string | null>(null);
 
   const nameOk = holderNameProblem(holderName) === null;
   const needsName = nameNeededToBuy({
@@ -130,9 +134,12 @@ export function SeasonPassBox({
     // Spec 026 FR-013: waiting out the limit, Buy pass does nothing (and nothing is in flight).
     if ((!nameOk && phase.kind !== 'unknown') || waits.waits.BUY) return;
     handlers.onBuying?.(true);
-    const pressed = phase.kind === 'unknown' ? checkAgainButton : buyButton;
+    const checking = phase.kind === 'unknown';
+    const pressed = checking ? checkAgainButton : buyButton;
+    if (!checking || shownAtSend.current === null) shownAtSend.current = h.price;
+    const shown = shownAtSend.current;
     const outcome = await buyer.buy({ holderName }, pressed);
-    settle(outcome, h.price);
+    settle(outcome, shown);
   }
 
   function settle(outcome: BuyOutcome<SeasonPass>, shown: string): void {
@@ -155,6 +162,7 @@ export function SeasonPassBox({
           <HoldCountdown secondsLeft={secondsLeft ?? hold.secondsLeft} warning={warning} />
           <HolderNameField
             value={holderName}
+            disabled={locked}
             onChange={(v) => {
               setHolderName(v);
               reset();
@@ -221,6 +229,9 @@ export function GaPassBox({
     prices.find((p) => p.tierName === chosen) ?? (prices.length === 1 ? prices[0] : null);
   const n = liveEvents(season).length;
   const nameOk = holderNameProblem(holderName) === null;
+  // Spec 042 review: as the seated box (what is bought is fixed while confirming or unknown).
+  const locked = phase.kind === 'confirming' || phase.kind === 'unknown';
+  const shownAtSend = useRef<string | null>(null);
   const needsName = nameNeededToBuy({
     nameOk,
     usableWithName: tier !== null && phase.kind === 'choosing',
@@ -228,10 +239,14 @@ export function GaPassBox({
   });
 
   async function buy(): Promise<void> {
-    if (!tier?.tierName || (!nameOk && phase.kind !== 'unknown')) return;
-    const pressed = phase.kind === 'unknown' ? checkAgainButton : buyButton;
-    const shown = tier.price;
-    const outcome = await buyer.buy({ holderName, tierName: tier.tierName }, pressed);
+    // Check again repeats the first request as it was sent (usePurchase), even if the type chosen
+    // then is gone from the Season read since; the price compared is the one shown then.
+    const checking = phase.kind === 'unknown';
+    if (!checking && (!tier?.tierName || !nameOk)) return;
+    const pressed = checking ? checkAgainButton : buyButton;
+    if (!checking || shownAtSend.current === null) shownAtSend.current = tier?.price ?? null;
+    const shown = shownAtSend.current ?? '';
+    const outcome = await buyer.buy({ holderName, tierName: tier?.tierName ?? '' }, pressed);
     if (outcome.kind === 'done') handlers.onBought(outcome.order, shown);
     else if (outcome.kind === 'refused') handlers.onRefused(buyer.status.current, outcome.error);
   }
@@ -247,6 +262,7 @@ export function GaPassBox({
               name="pass-tier"
               value={p.tierName ?? ''}
               checked={tier?.tierName === p.tierName}
+              disabled={locked}
               onChange={() => {
                 setChosen(p.tierName);
                 buyer.reset();
@@ -258,6 +274,7 @@ export function GaPassBox({
       </fieldset>
       <HolderNameField
         value={holderName}
+        disabled={locked}
         onChange={(v) => {
           setHolderName(v);
           buyer.reset();

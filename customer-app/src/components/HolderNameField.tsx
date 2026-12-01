@@ -10,9 +10,12 @@ import { holderNameMessage, holderNameProblem } from '@queuepass/shared';
 export function HolderNameField({
   value,
   onChange,
+  disabled = false,
 }: {
   value: string;
   onChange(value: string): void;
+  /** Spec 042 review: while a buy is confirming or its outcome unknown, the name can't change. */
+  disabled?: boolean;
 }) {
   const [touched, setTouched] = useState(false);
   const problem = holderNameProblem(value);
@@ -29,6 +32,7 @@ export function HolderNameField({
           error !== null ? 'holder-name-hint holder-name-error' : 'holder-name-hint'
         }
         aria-invalid={error !== null ? true : undefined}
+        disabled={disabled}
         onChange={(e) => onChange(e.target.value)}
         onBlur={() => setTouched(true)}
       />

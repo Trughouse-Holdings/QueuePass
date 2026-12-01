@@ -491,7 +491,9 @@ impl Cart {
             Value::Array(r.seat_refs().iter().map(|s| s.json()).collect()),
         );
         body.insert("requestId".into(), json!(request_id));
-        Some(ops::place_order(event_id, &Value::Object(body)))
+        // Check again sends the first request again, as it was (spec 042 review).
+        let body = e.buy.body(Value::Object(body));
+        Some(ops::place_order(event_id, &body))
     }
 
     /// The answer to `event_id`'s purchase; `true` for a 401 (sign in).

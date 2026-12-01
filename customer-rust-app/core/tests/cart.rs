@@ -426,6 +426,8 @@ fn the_unknown_outcome_keeps_the_entry_and_check_again_resends_the_same_id() {
         panic!()
     };
     assert_eq!(body["requestId"], "same");
+    // Spec 042 review: the first request as it was sent, not the name on the page now.
+    assert_eq!(body["holderName"], "Jordan Lee");
     cart.on_buy_answer("e1", Ok(order("e1")), 3_500.0);
     assert_eq!(cart.confirmed.len(), 1);
     assert_eq!(cart.status, None, "no 'ended' said for it");

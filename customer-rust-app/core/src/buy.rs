@@ -181,6 +181,8 @@ pub struct Buy {
     request_id: Option<String>,
     sending: bool,
     from_unknown: bool,
+    /// The body the purchase's request was first sent with, sent again by Check again.
+    sent: Option<Value>,
 }
 
 impl Default for Buy {
@@ -190,6 +192,7 @@ impl Default for Buy {
             request_id: None,
             sending: false,
             from_unknown: false,
+            sent: None,
         }
     }
 }
@@ -283,8 +286,25 @@ impl Buy {
         }
     }
 
-    /// A change to what is bought starts a new purchase (a new request id).
+    /// The body to send for the request [`Buy::press`] just allowed: `fresh` (built from the page
+    /// now), or, for Check again, the body the purchase was first sent with, whatever was changed
+    /// on the page meanwhile (spec 042 review: else a second order could be placed).
+    pub fn body(&mut self, fresh: Value) -> Value {
+        if self.from_unknown
+            && let Some(sent) = &self.sent
+        {
+            return sent.clone();
+        }
+        self.sent = Some(fresh.clone());
+        fresh
+    }
+
+    /// A change to what is bought starts a new purchase (a new request id), but not while the
+    /// outcome is unknown or a request is in flight: Check again must repeat the same purchase.
     pub fn reset(&mut self) {
+        if matches!(self.phase, BuyPhase::Unknown | BuyPhase::Confirming { .. }) {
+            return;
+        }
         self.request_id = None;
     }
 }
