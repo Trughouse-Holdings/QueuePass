@@ -136,12 +136,20 @@ type Post<B, R> = (
  *   limit does not;
  * - `401`: back through sign-in (nothing was recorded);
  * - `429` for the limit: the buy wait, back where the press came from, focus kept;
- * - `5xx` or no answer: the unknown outcome, with Check again.
+ * - `5xx` or no answer: the unknown outcome, with Check again, which sends the first request again
+ *   as it was (its body and request id), whatever was changed on the page meanwhile; a change of
+ *   what is bought starts a new purchase only once the outcome is known (spec 042 review: else a
+ *   second order or pass could be placed).
  */
 export function usePurchase<B, R>(post: Post<B, R>, waits: WaitsApi) {
   const { api, signIn } = useAuth();
   const [phase, setPhase] = useState<BuyPhase<R>>({ kind: 'choosing' });
   const requestId = useRef<string | null>(null);
+  // The body the purchase's request was first sent with, sent again by Check again.
+  const sentBody = useRef<B | null>(null);
+  // The phase as of the last render, for `reset` (a stable callback).
+  const phaseKind = useRef(phase.kind);
+  phaseKind.current = phase.kind;
   // Set synchronously, so a second click before React re-renders sends nothing.
   const sending = useRef(false);
 
@@ -150,11 +158,13 @@ export function usePurchase<B, R>(post: Post<B, R>, waits: WaitsApi) {
     if (sending.current || waits.waits.BUY) return { kind: 'busy' };
     sending.current = true;
     requestId.current ??= crypto.randomUUID();
+    const sent = phase.kind === 'unknown' && sentBody.current !== null ? sentBody.current : body;
+    sentBody.current = sent;
     // Spec 026 FR-014: a refusal for the limit returns to where the press came from.
     const from: BuyPhase<R> = phase.kind === 'unknown' ? { kind: 'unknown' } : { kind: 'choosing' };
     setPhase({ kind: 'confirming', checking: phase.kind === 'unknown' });
     try {
-      const { data, error, response } = await post(api, { ...body, requestId: requestId.current });
+      const { data, error, response } = await post(api, { ...sent, requestId: requestId.current });
       const limited = limitedFor(response, error as ErrorEnvelope | undefined);
       if (response.ok && data) {
         setPhase({ kind: 'done', order: data });
@@ -189,8 +199,12 @@ export function usePurchase<B, R>(post: Post<B, R>, waits: WaitsApi) {
     }
   }
 
-  /** A change to what is bought starts a new purchase (a new request id). */
+  /**
+   * A change to what is bought starts a new purchase (a new request id), but not while the
+   * outcome is unknown or a request is in flight: Check again must repeat the same purchase.
+   */
   const reset = useCallback((): void => {
+    if (phaseKind.current === 'unknown' || phaseKind.current === 'confirming') return;
     requestId.current = null;
   }, []);
 

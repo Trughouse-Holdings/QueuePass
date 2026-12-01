@@ -587,6 +587,8 @@ pub struct PassBuy {
     from_unknown: bool,
     /// The price shown when Buy pass was pressed (SP13's price-changed line).
     shown_price: Option<String>,
+    /// The body the buy's request was first sent with, sent again by Check again.
+    sent: Option<Value>,
 }
 
 impl Default for PassBuy {
@@ -597,6 +599,7 @@ impl Default for PassBuy {
             sending: false,
             from_unknown: false,
             shown_price: None,
+            sent: None,
         }
     }
 }
@@ -658,9 +661,12 @@ impl PassBuy {
             return None;
         }
         self.sending = true;
-        self.shown_price = Some(shown_price.to_string());
-        let id = self.request_id.get_or_insert_with(new_id).clone();
         self.from_unknown = matches!(self.phase, PassPhase::Unknown);
+        // Check again repeats the first request, with the price it was pressed at.
+        if !self.from_unknown || self.shown_price.is_none() {
+            self.shown_price = Some(shown_price.to_string());
+        }
+        let id = self.request_id.get_or_insert_with(new_id).clone();
         self.phase = PassPhase::Confirming {
             checking: self.from_unknown,
         };
@@ -708,8 +714,28 @@ impl PassBuy {
         }
     }
 
-    /// A change to what is bought starts a new buy (a new request id).
+    /// The body to send for the request [`PassBuy::press`] just allowed: `fresh` (built from the
+    /// page now), or, for Check again, the body the buy was first sent with, whatever was changed
+    /// on the page meanwhile (spec 042 review: else a second pass could be bought).
+    pub fn body(&mut self, fresh: Value) -> Value {
+        if self.from_unknown
+            && let Some(sent) = &self.sent
+        {
+            return sent.clone();
+        }
+        self.sent = Some(fresh.clone());
+        fresh
+    }
+
+    /// A change to what is bought starts a new buy (a new request id), but not while the outcome
+    /// is unknown or a request is in flight: Check again must repeat the same buy.
     pub fn reset(&mut self) {
+        if matches!(
+            self.phase,
+            PassPhase::Unknown | PassPhase::Confirming { .. }
+        ) {
+            return;
+        }
         self.request_id = None;
     }
 }

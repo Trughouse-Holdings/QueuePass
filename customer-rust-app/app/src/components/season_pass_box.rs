@@ -259,11 +259,15 @@ impl PassState {
         } else {
             self.tier.get_untracked()
         };
-        let body = pass_body(
+        // Check again sends the first request again, as it was (PassBuy::body).
+        let fresh = pass_body(
             self.name.with_untracked(|n| n.value().to_string()).as_str(),
             tier.as_deref(),
             &request_id,
         );
+        let Some(body) = self.buy.try_update(|b| b.body(fresh)) else {
+            return;
+        };
         let api = self.auth.api();
         let id = self.id();
         spawn_local(async move {

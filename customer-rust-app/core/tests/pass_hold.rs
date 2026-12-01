@@ -591,6 +591,45 @@ fn one_request_id_per_buy_kept_through_unknown_outcomes_and_new_after_a_refusal(
     assert!(buy.done().is_some());
 }
 
+/// Spec 042 review: a name or ticket type changed while the outcome is unknown (or a request is
+/// in flight) starts no new purchase: Check again sends the first request again, as it was.
+#[test]
+fn check_again_repeats_the_first_request_whatever_changed_meanwhile() {
+    let waits = Waits::default();
+    let mut w = Waits::default();
+    let mut buy = PassBuy::default();
+    let mut n = 0;
+    let mut id = || {
+        n += 1;
+        format!("r-{n}")
+    };
+    let first = buy.press(&waits, "500.00", &mut id).unwrap();
+    // Typed while the request is in flight: nothing changes.
+    buy.reset();
+    let sent = buy.body(pass_body("Jordan Lee", Some("Floor"), &first));
+    assert_eq!(
+        buy.answer(Err(ApiError::Unreachable), &mut w, 0.0),
+        PassOutcome::Unknown
+    );
+    // Typed while the outcome is unknown: nothing changes either.
+    buy.reset();
+    let again = buy.press(&waits, "300.00", &mut id).unwrap();
+    assert_eq!(again, "r-1");
+    assert_eq!(
+        buy.body(pass_body("Someone Else", Some("General"), &again)),
+        sent
+    );
+    assert_eq!(buy.shown_price(), Some("500.00"));
+    // Once the outcome is known, a change starts a new purchase.
+    let refused = refusal(409, "SOLD_OUT", "No.", json!({}));
+    buy.answer(Err(refused), &mut w, 0.0);
+    buy.reset();
+    let next = buy.press(&waits, "300.00", &mut id).unwrap();
+    assert_eq!(next, "r-2");
+    let fresh = pass_body("Someone Else", Some("General"), &next);
+    assert_eq!(buy.body(fresh.clone()), fresh);
+}
+
 #[test]
 fn a_buy_refused_for_the_limit_waits_and_keeps_its_id() {
     let mut w = Waits::default();

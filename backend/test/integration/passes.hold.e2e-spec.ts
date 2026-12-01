@@ -229,6 +229,14 @@ describe('the pass hold (042 FR-006 to FR-010)', () => {
       expect(await ctx.prisma.seasonPassHold.count()).toBe(1);
       expect(await ctx.prisma.seatHold.count({ where: { releasedAt: { not: null } } })).toBe(0);
     });
+
+    it('refuses a retry of the seat already held once pass sales have ended (FR-015)', async () => {
+      await hold(c2, '201', 2, 2).expect(201);
+      const past = new Date(Date.now() - 60_000);
+      await ctx.prisma.season.update({ where: { id: f.seasonId }, data: { salesEndAt: past } });
+      const again = await hold(c2, '201', 2, 2).expect(409);
+      expect(again.body.error.code).toBe('SEASON_SALES_CLOSED');
+    });
   });
 
   describe('reading and releasing', () => {

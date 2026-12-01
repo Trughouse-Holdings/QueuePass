@@ -421,6 +421,13 @@ Decisions the implementation made where the spec left a choice, recorded as the 
 - CI's `test` job runs close to its 30-minute limit (main's took 20–30 minutes; one run of this
   branch was cancelled at the limit while passing). The limit is a rule of specs 011 and 022,
   checked by `scripts/test`, so it is left for its own change.
+- The second independent review: while a buy's outcome is unknown (or its request is in flight),
+  a change of the name or ticket type starts no new purchase, and Check again sends the first
+  request again as it was (body and request id), in both apps' pass box (`usePurchase`,
+  `PassBuy::body`); else a changed name could buy a second general-admission pass. Get tickets and
+  the cart swap their form for the unknown outcome, so they can't meet it. A retried hold of the
+  seat already held is refused once the Season is off sale or its pass sales have ended (the Season
+  check now comes before the retry). Its finding 2 is a follow-up issue.
 - T057 stays open for its hand walk of quickstart S1–S10 in both apps: this PC can't build the
   app images for a running stack. Everything else in it is done: `npm run ci` three times, the
   Backend suite in UTC, Los Angeles and Honolulu, and the e2e suite in both Customer projects on

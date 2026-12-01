@@ -210,7 +210,11 @@ export class PassHoldsService {
     const sub = principal.sub;
     const { freed, current } = await closeForPass(tx, locks, sub);
 
-    // 2. A retry of the seat already held gets that pass hold back, unchanged (FR-007).
+    // 2. The Season (FR-015), before anything is held or given back: a retry too is refused once
+    //    the Season is off sale or its pass sales have ended (042 review).
+    assertSelling(locks);
+
+    // 3. A retry of the seat already held gets that pass hold back, unchanged (FR-007).
     const named = season.layoutId ? await this.findSeat(tx, season.layoutId, dto) : null;
     if (current && named && current.seatId === named.seatId) {
       return {
@@ -219,8 +223,7 @@ export class PassHoldsService {
       };
     }
 
-    // 3. The Season (FR-015), general admission, the passes per customer (FR-014).
-    assertSelling(locks);
+    // 4. General admission, the passes per customer (FR-014).
     if (!season.layoutId) {
       throw badSeats(
         `${season.name} is general admission: it has no seats to hold. Buy its pass by ticket type.`,
@@ -229,11 +232,11 @@ export class PassHoldsService {
     const seat = named ?? (await this.notInLayout(tx, season.layoutId, dto));
     await assertPassLimit(tx, season, sub);
 
-    // 4. The seat at every event not cancelled, all or nothing (FR-006), and each event's limit.
+    // 5. The seat at every event not cancelled, all or nothing (FR-006), and each event's limit.
     for (const e of live) await this.assertOpenAt(tx, e, seat, sub, dto);
     for (const e of live) await assertTicketLimit(tx, e, sub);
 
-    // 5. Writes, every lock held: the replaced pass hold ends as released (its seat waits 2
+    // 6. Writes, every lock held: the replaced pass hold ends as released (its seat waits 2
     //    minutes for this customer, as 033), then the new pass hold, then its reservations.
     if (current) {
       for (const e of locks.events) {

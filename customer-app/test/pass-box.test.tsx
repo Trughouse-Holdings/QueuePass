@@ -424,6 +424,32 @@ describe('Buy pass (SP9, SP12, SP13)', () => {
       (b.body as { requestId: string }).requestId,
     );
   });
+
+  it('a name typed while the outcome is unknown changes nothing: Check again repeats the first request', async () => {
+    let first = true;
+    const { calls } = setup(
+      {
+        'POST /seasons/sea1/passes': () => {
+          if (first) {
+            first = false;
+            throw new TypeError('Failed to fetch');
+          }
+          return json(pass(), 200);
+        },
+      },
+      held(),
+    );
+    renderCustomer({ at: '/events/seasons/sea1' });
+    await typeName();
+    fireEvent.click(await buyButton());
+    await screen.findByText("We couldn't confirm whether your order went through.");
+    await typeName('Someone Else');
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+    expect(await screen.findByRole('region', { name: 'Pass bought' })).toBeInTheDocument();
+    const [a, b] = posts(calls, '/seasons/sea1/passes');
+    expect(b.body).toEqual(a.body);
+    expect(b.body).toEqual({ holderName: 'Jordan Lee', requestId: expect.any(String) });
+  });
 });
 
 describe('refusals (SP14)', () => {
@@ -611,6 +637,46 @@ describe('general admission (SP11)', () => {
       layoutName: null,
       prices: prices.map((p) => ({ levelId: null, levelName: null, ...p })),
     });
+
+  it('a type or name changed while the outcome is unknown changes nothing: Check again repeats the first request', async () => {
+    let first = true;
+    const { calls } = setup(
+      {
+        'POST /seasons/sea1/passes': () => {
+          if (first) {
+            first = false;
+            return json({ error: { code: 'INTERNAL', message: 'Oops.' } }, 500);
+          }
+          return json(
+            pass({ seat: null, levelName: null, tierName: 'Floor', totalPrice: '500.00' }),
+            200,
+          );
+        },
+      },
+      passBackend(),
+      ga([
+        { tierName: 'Floor', price: '500.00' },
+        { tierName: 'General', price: '300.00' },
+      ]),
+    );
+    renderCustomer({ at: '/events/seasons/sea1' });
+    const types = await screen.findByRole('group', { name: 'Ticket type' });
+    fireEvent.click(within(types).getByRole('radio', { name: 'Floor, $500.00' }));
+    await typeName();
+    fireEvent.click(await buyButton());
+    await screen.findByText("We couldn't confirm whether your order went through.");
+    fireEvent.click(within(types).getByRole('radio', { name: 'General, $300.00' }));
+    await typeName('Someone Else');
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+    expect(await screen.findByRole('region', { name: 'Pass bought' })).toBeInTheDocument();
+    const [a, b] = posts(calls, '/seasons/sea1/passes');
+    expect(b.body).toEqual(a.body);
+    expect(b.body).toEqual({
+      holderName: 'Jordan Lee',
+      tierName: 'Floor',
+      requestId: expect.any(String),
+    });
+  });
 
   it('offers the ticket type, Name on tickets and the total, and buys by type name', async () => {
     const { calls } = setup(

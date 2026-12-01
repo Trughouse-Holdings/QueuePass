@@ -209,3 +209,31 @@ describe('unknown outcome (edge case; FR-006)', () => {
     },
   );
 });
+
+describe('unknown outcome: what is changed meanwhile (042 review)', () => {
+  // The pass box keeps its fields beside the unknown outcome (pass-box.test.tsx); Get tickets
+  // swaps its form for the outcome, so nothing bought can change before Check again.
+  it('offers no form while the outcome is unknown, and Check again repeats the first request', async () => {
+    let first = true;
+    const { calls } = stubApi(
+      routes({ ticketsLeft: 5 }, () => {
+        if (first) {
+          first = false;
+          throw new TypeError('Failed to fetch');
+        }
+        return json(order(), 200);
+      }),
+    );
+    renderCustomer({ at: '/events/e1' });
+
+    await confirm();
+    const notice = await screen.findByRole('alert');
+    expect(notice).toHaveTextContent("We couldn't confirm whether your order went through.");
+    expect(screen.queryByRole('textbox', { name: 'Name on tickets' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Confirm order' })).toBeNull();
+    fireEvent.click(within(notice).getByRole('button', { name: 'Check again' }));
+    await screen.findByRole('region', { name: 'Order confirmed' });
+    const [a, b] = calls.filter((c) => c.method === 'POST');
+    expect(b!.body).toEqual(a!.body);
+  });
+});
