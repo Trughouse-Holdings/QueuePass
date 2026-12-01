@@ -86,20 +86,19 @@ The `040 S11` browser check passes with the Season routes in its list.
 ## Automation
 
 Which scenarios a browser test walks on every pull request (spec `022`), and why the rest stay
-manual. `npm test` checks this table against `e2e/tests`. Until 042's implementation adds
-`e2e/tests/042-season-pass-purchase.spec.ts`, every row is Manual; the implementation turns S1, S3
-and S6 Automated with the browser tests' exact titles (tagged `@customer`, so they also run against
-the Rust Customer app).
+manual. `npm test` checks this table against `e2e/tests`. S1, S3 and S6 are Automated by
+`e2e/tests/042-season-pass-purchase.spec.ts` (tagged `@customer`, so they also run against the Rust
+Customer app); S10 is `040 S11`, whose route list includes the Season routes.
 
 | Scenario | Browser test |
 | --- | --- |
-| S1 | Manual: until 042's implementation adds its browser test (the implementation makes it Automated) |
+| S1 | Automated: `042 S1: Season tickets groups Seasons by sport and team, with Other last` |
 | S2 | Manual: off-sale changes need the Admin app; covered by the Backend `passes.map` test and the React and Rust Season page tests |
-| S3 | Manual: until 042's implementation adds its browser test (the implementation makes it Automated) |
+| S3 | Automated: `042 S3: a customer buys a seated pass, and one of its tickets is admitted at the Ticket Booth` |
 | S4 | Manual: a 5-minute wait; covered by the Backend `passes.hold` and sweep tests and the React and Rust pass box tests |
 | S5 | Manual: covered by the Backend `passes.buy` general-admission test and the pass box tests |
-| S6 | Manual: until 042's implementation adds its browser test (the implementation makes it Automated) |
+| S6 | Automated: `042 S6: during a presale the event page offers no single tickets and links to the pass` |
 | S7 | Manual: covered by the Backend `passes.buy` refusal tests and the Season page state tests |
 | S8 | Manual: covered by the Backend `passes.lifecycle` tests |
 | S9 | Manual: covered by the Backend `passes.hold`, `passes.buy` and `rate-limits.pass` tests |
-| S10 | Manual: the `040 S11` test itself is the check; its route list gains the Season routes |
+| S10 | Manual: the check is `040 S11` (spec 040's quickstart), whose route list includes the Season routes and a held pass seat |

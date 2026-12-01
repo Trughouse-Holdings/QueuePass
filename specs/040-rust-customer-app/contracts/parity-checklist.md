@@ -193,7 +193,9 @@ do this):
   presale note is a `p.note`. SP5: the ended and every-event-cancelled lines are `p.note`s, with
   SP14's alert line above them.
 - SP6: a refusal for the limit (HOLD wait) does not read the map again.
-- SP8: the actions row is `div.form__actions`; Release seat is disabled while a buy is in flight.
+- SP8: the box is `section.note.reservation` (as Your seats); "For 1 event" when one; the actions
+  row is `div.form__actions`; Release seat is disabled while a buy is in flight. SP11: the Total line
+  shows once a ticket type is chosen ("for 1 event" when one).
 - SP10, SP14: one alert line (`p.banner.banner--error[role=alert]`), kept by the page: a refusal's
   message, the run-out alert or the Season-changed alert, each replacing the last; a click on a
   seat or Release seat clears it. A buy in flight (or with an unknown outcome) decides the hold's

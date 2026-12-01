@@ -41,3 +41,38 @@ venue's zone with its abbreviation (`020`, the existing `when` format). Prices u
 | SL14 | `/events/seasons` | h1 Events; the sub-tab nav; per sport: h2, per team h3 then the card grid of Season cards (SP3), the Other group last; or the empty text | `SeasonTickets.tsx`, `styles.css` |
 | SL15 | `/events/seasons/:id` | h1; the unpadded card with the `dl`; the presale note; h2 Events and its list; the purchase card: h2, the line, the map layout as SL7's [legend and toolbar spanning both columns; the SVG left, the Sections list right], the Your pass box under it (or the GA fieldset, Name on tickets, Total, actions); "All season tickets". Not found: the text and the link alone | `SeasonPage.tsx`, `SeasonPassBox.tsx` |
 | SL16 | Pass bought | In place of the purchase card: the section with h2, the facts, the tickets list, the link | `PassConfirmation.tsx` |
+
+## As built (implementation PR)
+
+As this file says, where the React app as built and the rows differ, the rows are corrected in
+the implementation PR. These notes are those corrections, copied word for word into 040's
+checklist under its SP table; both Customer apps do this.
+
+- SP2: each sport's `section` is labelled by its h2 `#sport-{SPORT}` (`#sport-OTHER`); a team's h3
+  and card grid sit in a `div`; the cards are `ul.card-grid > li`. SP3: the heading has class
+  `season-card__title` and its link `tap`; the `dl` is `season-card__facts`; "Pass price" is left
+  out for a Season without prices.
+- SP4: Loading is `p.loading` "Loading…"; the Venue entry links to `/venues/{locationId}`; the
+  presale note is a `p.note`. SP5: the ended and every-event-cancelled lines are `p.note`s, with
+  SP14's alert line above them.
+- SP6: a refusal for the limit (HOLD wait) does not read the map again.
+- SP8: the box is `section.note.reservation` (as Your seats); "For 1 event" when one; the actions
+  row is `div.form__actions`; Release seat is disabled while a buy is in flight. SP11: the Total line
+  shows once a ticket type is chosen ("for 1 event" when one).
+- SP10, SP14: one alert line (`p.banner.banner--error[role=alert]`), kept by the page: a refusal's
+  message, the run-out alert or the Season-changed alert, each replacing the last; a click on a
+  seat or Release seat clears it. A buy in flight (or with an unknown outcome) decides the hold's
+  end itself: the run-out and a hold read finding it gone wait for it. Without the envelope:
+  "{seat} couldn't be held.", "The purchase was refused.", "Your seat couldn't be released."; no
+  answer to Release seat: "Release seat didn't go through. Try again." and the hold read again.
+  General admission: the alert line sits above the Ticket type fieldset, and any refusal reads the
+  Season again. Seated order: the live region for refusals for the limit, the line, the HOLD wait,
+  the map, the alert line, the Your pass box.
+- SP12: the unknown outcome is the event page's box ("We couldn't confirm whether your order went
+  through." … Check again), inside the Your pass box (or under the general-admission total) in
+  place of the actions row; a new hold is a new purchase (new request id).
+- SP13: the section is `section.card.card--padded[aria-label="Pass bought"]`; the seat line is
+  `seatWithPrice(seat, levelName)` without a price; each ticket line uses the ticket's price, and an
+  event missing from the Season read reads "Event · {price}".
+- SP15: a seated event in a presale opens no seat map (the panel is the general-admission one,
+  showing the presale text in place of its form).
