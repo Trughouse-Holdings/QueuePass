@@ -46,7 +46,8 @@ describe('My tickets', () => {
     stubApi({ 'GET /events': json([event()]) });
     renderCustomer();
 
-    const nav = await screen.findByRole('navigation');
+    // Spec 042 SP1: the top bar's nav comes first; "/" also has the Events view sub-tabs.
+    const [nav] = await screen.findAllByRole('navigation');
     expect(
       within(nav)
         .getAllByRole('link')
@@ -314,5 +315,33 @@ describe('upcoming, then Past (spec 030)', () => {
 
     expect(await screen.findByText('You have no tickets yet.')).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Past' })).not.toBeInTheDocument();
+  });
+});
+
+describe('orders bought on a Season pass (spec 042 FR-024, SP16)', () => {
+  it('shows "Season pass" and its Season before Name on tickets, and nothing else changes', async () => {
+    stubApi({
+      'GET /me/orders': json([
+        myOrder({ seasonPass: { id: 'p1', seasonId: 'sea1', seasonName: 'Cardinals 2026–27' } }),
+        myOrder({ id: 'o9', seasonPass: null }),
+      ]),
+    });
+    renderCustomer({ at: '/my-tickets' });
+
+    const [onPass, single] = await orders();
+    const terms = within(onPass)
+      .getAllByRole('term')
+      .map((t) => t.textContent);
+    expect(terms.indexOf('Season pass')).toBe(terms.indexOf('Name on tickets') - 1);
+    const dt = within(onPass).getByText('Season pass');
+    expect(dt.tagName).toBe('DT');
+    expect(dt.nextElementSibling).toHaveTextContent('Cardinals 2026–27');
+    expect(dt.nextElementSibling?.tagName).toBe('DD');
+    expect(within(single).queryByText('Season pass')).toBeNull();
+    expect(
+      within(single)
+        .getAllByRole('term')
+        .map((t) => t.textContent),
+    ).toEqual(terms.filter((t) => t !== 'Season pass'));
   });
 });

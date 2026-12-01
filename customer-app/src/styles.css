@@ -238,3 +238,51 @@
   flex-wrap: wrap;
   gap: var(--space-2);
 }
+
+/* Spec 042 FR-001 (parity SP1, SL13): the Events view's sub-tabs, two links side by side, the
+   current one underlined in the accent color; they wrap on a phone. */
+.subtabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  margin: 0 0 var(--space-4);
+}
+.subtab {
+  padding: var(--space-2) var(--space-1);
+  border-bottom: 2px solid transparent;
+  color: var(--text-muted);
+  text-decoration: none;
+  font-weight: 500;
+}
+.subtab:hover {
+  color: var(--text);
+}
+.subtab--active {
+  border-bottom-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* Spec 042 FR-002 (parity SP3, SL14): a Season card, in the event cards' grid. */
+.season-card {
+  padding: var(--space-4) var(--space-5);
+  height: 100%;
+}
+.season-card__title {
+  margin: 0 0 var(--space-2);
+  font-size: 17px;
+  font-weight: 650;
+}
+.season-card__facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--space-1) var(--space-3);
+  margin: var(--space-2) 0 0;
+  font-size: 14px;
+}
+.season-card__facts dt {
+  color: var(--text-muted);
+}
+.season-card__facts dd {
+  margin: 0;
+}

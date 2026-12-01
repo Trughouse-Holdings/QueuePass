@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import {
   rateLimitMessage,
   type ErrorEnvelope,
@@ -102,27 +102,34 @@ export function useWaits(): WaitsApi {
   };
 }
 
-export type BuyPhase =
+export type BuyPhase<R = Order> =
   | { kind: 'choosing' }
   // `checking`: Check again from the unknown outcome, which keeps its banner mounted meanwhile, so
   // the banner (an alert) is not announced again (spec 026, independent review M2).
   | { kind: 'confirming'; checking?: boolean }
-  | { kind: 'done'; order: Order }
+  | { kind: 'done'; order: R }
   // No answer, or a server error: the order may or may not exist (spec 006 edge cases).
   | { kind: 'unknown' };
 
 /** How a purchase attempt ended, for the page to show what it means. */
-export type BuyOutcome =
-  | { kind: 'done'; order: Order }
+export type BuyOutcome<R = Order> =
+  | { kind: 'done'; order: R }
   | { kind: 'refused'; error: ErrorEnvelope | undefined }
   | { kind: 'limited' }
   | { kind: 'unknown' }
   | { kind: 'signed-out' }
   | { kind: 'busy' };
 
+/** One purchase request, as openapi-fetch answers it. */
+type Post<B, R> = (
+  api: ReturnType<typeof useAuth>['api'],
+  body: B & { requestId: string },
+) => Promise<{ data?: R; error?: unknown; response: Response }>;
+
 /**
- * Spec 006, 015 FR-006, 017, 026 (research R8 of spec 033): one purchase of one event, as Confirm
- * order and Confirm purchase did it in `GetTickets` and the cart's Buy tickets now does it:
+ * Spec 006, 015 FR-006, 017, 026 (research R8 of spec 033): one purchase, as Confirm order and
+ * Confirm purchase did it in `GetTickets`, the cart's Buy tickets does it for one event, and Buy
+ * pass does it for a Season (spec 042 SP12, through `post`):
  *
  * - one request id per purchase, made on the first press and kept, so Check again never places a
  *   second order; a refusal ends the purchase (the next press is a new one), a refusal for the
@@ -131,33 +138,27 @@ export type BuyOutcome =
  * - `429` for the limit: the buy wait, back where the press came from, focus kept;
  * - `5xx` or no answer: the unknown outcome, with Check again.
  */
-export function useBuy(eventId: string, waits: WaitsApi) {
+export function usePurchase<B, R>(post: Post<B, R>, waits: WaitsApi) {
   const { api, signIn } = useAuth();
-  const [phase, setPhase] = useState<BuyPhase>({ kind: 'choosing' });
+  const [phase, setPhase] = useState<BuyPhase<R>>({ kind: 'choosing' });
   const requestId = useRef<string | null>(null);
   // Set synchronously, so a second click before React re-renders sends nothing.
   const sending = useRef(false);
 
-  async function buy(
-    body: Omit<OrderInput, 'requestId'>,
-    pressed: RefObject<HTMLElement | null>,
-  ): Promise<BuyOutcome> {
+  async function buy(body: B, pressed: RefObject<HTMLElement | null>): Promise<BuyOutcome<R>> {
     // Spec 026 FR-013: waiting out the limit, the buying buttons do nothing.
     if (sending.current || waits.waits.BUY) return { kind: 'busy' };
     sending.current = true;
     requestId.current ??= crypto.randomUUID();
     // Spec 026 FR-014: a refusal for the limit returns to where the press came from.
-    const from: BuyPhase = phase.kind === 'unknown' ? { kind: 'unknown' } : { kind: 'choosing' };
+    const from: BuyPhase<R> = phase.kind === 'unknown' ? { kind: 'unknown' } : { kind: 'choosing' };
     setPhase({ kind: 'confirming', checking: phase.kind === 'unknown' });
     try {
-      const { data, error, response } = await api.POST('/events/{id}/orders', {
-        params: { path: { id: eventId } },
-        body: { ...body, requestId: requestId.current },
-      });
-      const limited = limitedFor(response, error);
+      const { data, error, response } = await post(api, { ...body, requestId: requestId.current });
+      const limited = limitedFor(response, error as ErrorEnvelope | undefined);
       if (response.ok && data) {
-        setPhase({ kind: 'done', order: data as Order });
-        return { kind: 'done', order: data as Order };
+        setPhase({ kind: 'done', order: data });
+        return { kind: 'done', order: data };
       }
       if (limited !== null) {
         // Spec 026 FR-012, FR-014: nothing was recorded. The same purchase (its requestId) is
@@ -188,12 +189,23 @@ export function useBuy(eventId: string, waits: WaitsApi) {
     }
   }
 
-  return {
-    phase,
-    buy,
-    /** A change to what is bought starts a new purchase (a new request id). */
-    reset: (): void => {
-      requestId.current = null;
-    },
-  };
+  /** A change to what is bought starts a new purchase (a new request id). */
+  const reset = useCallback((): void => {
+    requestId.current = null;
+  }, []);
+
+  return { phase, buy, reset };
+}
+
+/** One purchase of one event (`createOrder`), as `usePurchase` makes it. */
+export function useBuy(eventId: string, waits: WaitsApi) {
+  return usePurchase<Omit<OrderInput, 'requestId'>, Order>(
+    (api, body) =>
+      api.POST('/events/{id}/orders', { params: { path: { id: eventId } }, body }) as Promise<{
+        data?: Order;
+        error?: unknown;
+        response: Response;
+      }>,
+    waits,
+  );
 }

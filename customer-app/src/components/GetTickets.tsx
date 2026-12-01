@@ -31,6 +31,7 @@ import {
   sumUsd,
   totalUsd,
   usd,
+  when,
 } from '../format';
 import type { ChosenSeat, Reservation } from '../seats';
 import { useBuy, useWaits, type Wait } from '../use-buy';
@@ -100,7 +101,13 @@ export function GetTickets({
   const { api, signIn, accessToken } = useAuth();
   const navigate = useNavigate();
   const id = event.id;
-  const seatedEvent = event.reservedSeating;
+  // Spec 042 FR-025 (parity SP15): while the event's Season presale runs (by this browser's
+  // clock, from the event as loaded), single tickets can't be had: no seats, no form.
+  const presaleUntil =
+    event.singleSalesOpenAt && Date.parse(event.singleSalesOpenAt) > Date.now()
+      ? event.singleSalesOpenAt
+      : null;
+  const seatedEvent = event.reservedSeating && presaleUntil === null;
   // Bumped after a refusal, so what is left is loaded again.
   const [reloads, setReloads] = useState(0);
   const availability = useLoad<Availability>(`availability:${id}:${reloads}`, (a) =>
@@ -606,6 +613,15 @@ export function GetTickets({
             <span className="pill pill--danger">{closedBadge}</span>
           </p>
           <p>{closed}</p>
+        </>
+      ) : presaleUntil ? (
+        <>
+          <p>{`Single tickets on sale from ${when(presaleUntil, event.location.timeZone)}.`}</p>
+          {event.season && (
+            <p>
+              <Link to={`/events/seasons/${event.season.id}`}>Buy a season pass</Link>
+            </p>
+          )}
         </>
       ) : reached && !reservation ? (
         <p className="banner banner--conflict">{reached}</p>
