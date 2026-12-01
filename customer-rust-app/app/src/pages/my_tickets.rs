@@ -8,8 +8,8 @@ use customer_rust_core::calendar::calendar_eligible;
 use customer_rust_core::format::usd;
 use customer_rust_core::load::Load;
 use customer_rust_core::my_tickets::{
-    cancelled, doors_text, empty_text, holder_text, placed_text, removed, split, starts_text,
-    status_text, ticket_line, ticket_links, zone,
+    cancelled, doors_text, empty_text, holder_text, placed_text, removed, season_pass_name, split,
+    starts_text, status_text, ticket_line, ticket_links, zone,
 };
 use leptos::prelude::*;
 
@@ -79,6 +79,7 @@ fn order_card(o: &MyOrder, loaded_at: i64, ended: bool) -> impl IntoView + use<>
     let is_removed = removed(o);
     let z = zone(o);
     let tier = o.tier_name.clone().filter(|t| !t.is_empty());
+    let season_pass = season_pass_name(o);
     let calendar =
         calendar_eligible(o, loaded_at).then(|| view! { <AddToCalendar order=o.clone()/> });
     let tickets = o
@@ -136,6 +137,11 @@ fn order_card(o: &MyOrder, loaded_at: i64, ended: bool) -> impl IntoView + use<>
                 {tier.map(|t| view! {
                     <dt>"Tier"</dt>
                     <dd>{t}</dd>
+                })}
+                // Spec 042 SP16 (FR-024): the Season pass an order was bought on.
+                {season_pass.map(|name| view! {
+                    <dt>"Season pass"</dt>
+                    <dd>{name}</dd>
                 })}
                 <dt>"Name on tickets"</dt>
                 <dd>{holder_text(o)}</dd>

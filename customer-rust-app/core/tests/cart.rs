@@ -546,6 +546,25 @@ fn another_refusal_stays_in_the_entry_with_its_message() {
     );
 }
 
+/// Spec 042 SP15 (FR-018): a `409 SEASON_PRESALE` at checkout shows its message as other `409`s do.
+#[test]
+fn a_presale_refusal_shows_its_message_in_the_entry() {
+    let mut cart = cart_with(vec![reservation("e1", &[5], 300)], 0.0);
+    cart.press("e1", true, "Jordan Lee", || "r".into());
+    let message = "Single tickets for Early Show go on sale Dec 1, 2026, 12:00 PM EST.";
+    cart.on_buy_answer(
+        "e1",
+        Err(refusal(
+            409,
+            json!({ "error": { "code": "SEASON_PRESALE", "message": message,
+                               "details": { "singleSalesOpenAt": "2026-12-01T17:00:00.000Z" } } }),
+        )),
+        1_000.0,
+    );
+    assert_eq!(cart.shown()[0].notice.as_deref(), Some(message));
+    assert_ne!(cart.view(), CartView::Empty);
+}
+
 // ------------------------------------------------------------------------------ vanished (C8)
 
 #[test]
