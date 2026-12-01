@@ -67,9 +67,10 @@ async function shows(api: Api, venue: Location, name: string, hours: number[]): 
       name: `${name} show ${i + 1}`,
       startsAt: startsInHours(h),
       endsAt: startsInHours(h + 3),
-      capacity: 50,
+      // Within the venue's seats (its layout has 12): a ticket capacity can't exceed them.
+      capacity: 10,
     });
-    await addTier(api, event, { name: 'General', price: '20.00', quantity: 50 });
+    await addTier(api, event, { name: 'General', price: '20.00', quantity: 10 });
     out.push(event);
   }
   return out;
@@ -154,7 +155,8 @@ test(
       .getByRole('listitem')
       .first()
       .textContent();
-    const code = /^([A-Z2-9]{12}):/.exec(line ?? '')?.[1];
+    // A seated ticket's line is "{code}, {seat}, {level}, {price}: …" (spec 038).
+    const code = /^([A-Z2-9]{12})[,:]/.exec(line ?? '')?.[1];
     expect(code, `a ticket code in "${line}"`).toBeTruthy();
 
     // A gate agent at the first game: admitted, then already used.
