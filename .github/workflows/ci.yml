@@ -23,9 +23,7 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-24.04
-    # 30 until spec 042: main's test job already took 20-30 minutes (29.7 on a52dcb3), and 042's
-    # Backend and Rust tests take it past 30 on a slow runner.
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:

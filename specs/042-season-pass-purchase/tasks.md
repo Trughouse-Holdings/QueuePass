@@ -418,8 +418,9 @@ Decisions the implementation made where the spec left a choice, recorded as the 
 - `040 S11` also buys a pass in its set-up (My tickets' "Season pass", SP16) and opens a seated
   event in its presale (SP15); Pass bought (SL16) appears only after a buy in the page, so `042 S3`
   checks it in each Customer app rather than S11 box for box. Its timeout is 900 s.
-- CI's `test` job timeout went from 30 to 45 minutes: main's job already took 20–30 minutes, and
-  042's tests took it past 30 on one run (cancelled at the limit while passing).
+- CI's `test` job runs close to its 30-minute limit (main's took 20–30 minutes; one run of this
+  branch was cancelled at the limit while passing). The limit is a rule of specs 011 and 022,
+  checked by `scripts/test`, so it is left for its own change.
 - T057 stays open for its hand walk of quickstart S1–S10 in both apps: this PC can't build the
   app images for a running stack. Everything else in it is done: `npm run ci` three times, the
   Backend suite in UTC, Los Angeles and Honolulu, and the e2e suite in both Customer projects on
