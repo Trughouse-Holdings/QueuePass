@@ -60,7 +60,7 @@ const isHoldCollision = (err: unknown): boolean =>
 const utcTime = (d: Date): string => `${d.toISOString().slice(11, 19)} UTC`;
 
 /**
- * Spec 015 US1 (research R5â€“R8): reserving seats for 5 minutes, adding to and releasing them, and
+ * Spec 015 US1 (research R5–R8): reserving seats for 5 minutes, adding to and releasing them, and
  * releasing them all on logout. Every write takes the event's row lock first, the lock orders take
  * (research R2), then closes run-out reservations (research R3). Seat changes are published only
  * after the transaction commits (research R9).
@@ -396,7 +396,7 @@ async function loadReservation(db: Db, id: string): Promise<Reservation | null> 
 /**
  * Reservations as the API returns them (contracts/openapi.yaml `Reservation`), newest first, with
  * their live seats in layout order. `secondsLeft` is the database's (research R3), clamped to the
- * contract's 0â€“300 for a reservation made by a transaction that started after this one.
+ * contract's 0–300 for a reservation made by a transaction that started after this one.
  */
 async function loadReservations(db: Db, where: Prisma.Sql): Promise<Reservation[]> {
   const rows = await db.$queryRaw<
