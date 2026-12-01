@@ -113,6 +113,21 @@ impl PassState {
             move |_, _, _| state.buy.update(PassBuy::reset),
             false,
         );
+        // As React's HolderNameField, which unmounts with the hold: once no seat is held, the
+        // field forgets it was left (its message and aria-invalid go); the name typed stays.
+        Effect::watch(
+            move || hold_id.get().is_none(),
+            move |none, _, _| {
+                if *none {
+                    state.name.update(|n| {
+                        let typed = n.value().to_string();
+                        *n = NameField::default();
+                        n.set(typed);
+                    });
+                }
+            },
+            false,
+        );
         state
     }
 

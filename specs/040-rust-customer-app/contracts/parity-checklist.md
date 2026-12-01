@@ -253,7 +253,10 @@ Sections list then under the map, at most 80vh, scrolling).
 | SL15 | `/events/seasons/:id` | h1; the unpadded card with the `dl`; the presale note; h2 Events and its list; the purchase card: h2, the line, the map layout as SL7's [legend and toolbar spanning both columns; the SVG left, the Sections list right], the Your pass box under it (or the GA fieldset, Name on tickets, Total, actions); "All season tickets". Not found: the text and the link alone | `SeasonPage.tsx`, `SeasonPassBox.tsx` |
 | SL16 | Pass bought | In place of the purchase card: the section with h2, the facts, the tickets list, the link | `PassConfirmation.tsx` |
 
-SL13–SL16 (spec 042): M 2026-11-30 (structure compared with the React source), file by file against session B's `EventsTabs.tsx`, `SeasonTickets.tsx`, `SeasonPage.tsx`, `SeasonPassBox.tsx` and `PassConfirmation.tsx`; the browser comparison at 1280 and 375 px is 040 S11's, extended to the Season routes in 042's integration step (T055).
+SL13–SL16 (spec 042): M 2026-11-30 (structure compared with the React source), file by file against session B's `EventsTabs.tsx`, `SeasonTickets.tsx`, `SeasonPage.tsx`, `SeasonPassBox.tsx` and `PassConfirmation.tsx`; the browser comparison at 1280 and 375 px is 040 S11's, extended to the Season routes in 042's integration step (T055): Season tickets, a seated, a
+general-admission, an ended and a missing Season, a held pass seat, an event in its presale (SP15)
+and My tickets with a pass bought (SP16). Pass bought itself (SL16) appears only after a buy in the
+page, so S11 doesn't compare it box for box; `042 S3` checks it in each Customer app.
 
 ## Known quirks copied
 

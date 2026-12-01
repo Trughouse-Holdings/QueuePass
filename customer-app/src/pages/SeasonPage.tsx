@@ -78,6 +78,11 @@ function useSeason(id: string) {
  */
 export function SeasonPage() {
   const { id = '' } = useParams();
+  // A link to another Season starts its page afresh (alert, Pass bought, polls), as the Rust app.
+  return <SeasonPageOf key={id} id={id} />;
+}
+
+function SeasonPageOf({ id }: { id: string }) {
   const { state, reload } = useSeason(id);
   // SP14: the alert above the Your pass box (a refusal, the run-out, a hold ended), kept here so
   // it stays when the purchase section changes state (sales ended).

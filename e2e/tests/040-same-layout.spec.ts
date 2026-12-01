@@ -9,9 +9,11 @@ import { expect, request, test, type Locator, type Page } from '@playwright/test
 import {
   addTier,
   apiFor,
+  buyPass,
   buyTickets,
   createEvent,
   createVenue,
+  holdPassSeat,
   holdSeats,
   seasonOnSale,
   seatAt,
@@ -208,7 +210,7 @@ async function addImages(page: Page, event: Event, colors: string[]): Promise<vo
 test('040 S11: every page has the same structure and arrangement in both Customer apps, at desktop and phone width', async ({
   browser,
 }, testInfo) => {
-  test.setTimeout(600_000);
+  test.setTimeout(900_000);
   const name = uniqueName(testInfo, 'same layout');
 
   // Set-up: a seated event with seats held by the customer, held by another, and sold; a general
@@ -260,27 +262,11 @@ test('040 S11: every page has the same structure and arrangement in both Custome
     capacity: 50,
   });
   const empty = await createVenue(admin.api, PLACES.chicago, `${name} empty room`);
-  // Spec 042 (research R16): a seated Season of two games on the seated event's layout, a
-  // general-admission Season of two shows, and a Season whose pass sales end a few seconds after
-  // it is put on sale (waited for below, so it never changes during a comparison).
-  const seasonGames: Event[] = [];
-  for (const d of [12, 13]) {
-    seasonGames.push(
-      await createEvent(admin.api, seated.venue, {
-        name: `${name} season game ${d}`,
-        startsAt: startsInHours(24 * d),
-        endsAt: startsInHours(24 * d + 3),
-        seating: { layout: seated.layout, prices: { Standard: '25.00', Premium: '40.00' } },
-      }),
-    );
-  }
-  const seatedSeason = await seasonOnSale(admin.api, seated.venue, {
-    name: `${name} season`,
-    layout: seated.layout,
-    events: seasonGames,
-    prices: { Standard: '45.00', Premium: '75.00' },
-    salesEndAt: startsInHours(24 * 11),
-  });
+  // Spec 042 (research R16): a Season whose pass sales end a few seconds after it is put on sale
+  // (made first, so its wait overlaps the set-up; waited for below, so it never changes during a
+  // comparison), a seated Season of two games on the seated event's layout (the customer buys a
+  // pass of it, for My tickets' "Season pass"), a general-admission Season of two shows, and a
+  // seated Season in its presale (its first game's Get tickets).
   const gaShows = async (what: string, days: number[]): Promise<Event[]> => {
     const out: Event[] = [];
     for (const d of days) {
@@ -295,6 +281,37 @@ test('040 S11: every page has the same structure and arrangement in both Custome
     }
     return out;
   };
+  const seatedGames = async (what: string, days: number[]): Promise<Event[]> => {
+    const out: Event[] = [];
+    for (const d of days) {
+      out.push(
+        await createEvent(admin.api, seated.venue, {
+          name: `${name} ${what} ${d}`,
+          startsAt: startsInHours(24 * d),
+          endsAt: startsInHours(24 * d + 3),
+          seating: { layout: seated.layout, prices: { Standard: '25.00', Premium: '40.00' } },
+        }),
+      );
+    }
+    return out;
+  };
+  const endedShows = await gaShows('ended show', [16, 17]);
+  const endedSeason = await seasonOnSale(admin.api, gaVenue, {
+    name: `${name} ended series`,
+    kind: 'ga',
+    sport: 'SOCCER',
+    team: `${name} FC`,
+    events: endedShows,
+    tierPrices: { General: '30.00' },
+    salesEndAt: nextMinute(),
+  });
+  const seatedSeason = await seasonOnSale(admin.api, seated.venue, {
+    name: `${name} season`,
+    layout: seated.layout,
+    events: await seatedGames('season game', [12, 13]),
+    prices: { Standard: '45.00', Premium: '75.00' },
+    salesEndAt: startsInHours(24 * 11),
+  });
   const gaSeason = await seasonOnSale(admin.api, gaVenue, {
     name: `${name} series`,
     kind: 'ga',
@@ -304,14 +321,14 @@ test('040 S11: every page has the same structure and arrangement in both Custome
     tierPrices: { General: '35.00' },
     salesEndAt: startsInHours(24 * 13),
   });
-  const endedSeason = await seasonOnSale(admin.api, gaVenue, {
-    name: `${name} ended series`,
-    kind: 'ga',
-    sport: 'SOCCER',
-    team: `${name} FC`,
-    events: await gaShows('ended show', [16, 17]),
-    tierPrices: { General: '30.00' },
-    salesEndAt: nextMinute(),
+  const presaleGames = await seatedGames('presale game', [19, 20]);
+  await seasonOnSale(admin.api, seated.venue, {
+    name: `${name} presale season`,
+    layout: seated.layout,
+    events: presaleGames,
+    prices: { Standard: '45.00', Premium: '75.00' },
+    salesEndAt: startsInHours(24 * 18),
+    singleSalesOpenAt: startsInHours(24 * 17),
   });
 
   // Index 15: 026's repeats use 11 + the repeat index (one run: 11); 16 holds a seat for "held".
@@ -332,6 +349,7 @@ test('040 S11: every page has the same structure and arrangement in both Custome
     await seatAt(customer.api, seated.layout, 'A', '1', '4'),
   ]);
   await buyTickets(customer.api, cancelled, { quantity: 1, holderName: 'Jordan Lee' });
+  const lastBuy = Date.now();
   await admin.api.call('POST', `/events/${cancelled.id}/cancel`);
   await admin.close();
   const ticketId = order.tickets[0]!.id;
@@ -341,6 +359,15 @@ test('040 S11: every page has the same structure and arrangement in both Custome
       timeout: 90_000,
     })
     .toBe(true);
+  // A pass of the seated Season (spec 042 SP16), its buy more than 5 s after the last order so the
+  // BUY limit (3 in 5 s, spec 026) is never met.
+  await expect.poll(() => Date.now() > lastBuy + 5_500, { timeout: 10_000 }).toBe(true);
+  await holdPassSeat(
+    customer.api,
+    seatedSeason,
+    await seatAt(customer.api, seated.layout, 'A', '1', '1'),
+  );
+  await buyPass(customer.api, seatedSeason, { holderName: 'Jordan Lee' });
 
   const q = encodeURIComponent(name);
   const routes = [
@@ -355,6 +382,7 @@ test('040 S11: every page has the same structure and arrangement in both Custome
     `/events/${ga.id}`,
     `/events/${tiered.id}`,
     `/events/${cancelled.id}`,
+    `/events/${presaleGames[0]!.id}`,
     '/my-tickets',
     '/cart',
     `/my-tickets/${ticketId}/print`,

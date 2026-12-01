@@ -48,20 +48,22 @@ interface PriceTerm {
  * Spec 042 research R7: whether a Season save changes what a pass hold was made under: the set of
  * events, the layout, or any price (a price added, removed or changed; ticket type names compared
  * as 041 matches them, trimmed and ignoring case). A rename, the sport, the team, the times or the
- * passes per customer don't.
+ * passes per customer don't. Ids are compared ignoring case (a save may send them in upper case;
+ * Postgres stores them in lower case).
  */
 export function passTermsChanged(
   stored: { eventIds: readonly string[]; layoutId: string | null; prices: readonly PriceTerm[] },
   saved: { eventIds: readonly string[]; layoutId: string | null; prices: readonly PriceTerm[] },
 ): boolean {
-  const events = (ids: readonly string[]) => [...new Set(ids)].sort().join(',');
+  const id = (x: string | null | undefined) => (x ?? '').toLowerCase();
+  const events = (ids: readonly string[]) => [...new Set(ids.map(id))].sort().join(',');
   if (events(stored.eventIds) !== events(saved.eventIds)) return true;
-  if (stored.layoutId !== saved.layoutId) return true;
+  if (id(stored.layoutId) !== id(saved.layoutId)) return true;
   const terms = (prices: readonly PriceTerm[]) =>
     prices
       .map((p) =>
         [
-          p.levelId ?? '',
+          id(p.levelId),
           (p.tierName ?? '').trim().toLowerCase(),
           new Prisma.Decimal(p.price).toFixed(2),
         ].join('|'),

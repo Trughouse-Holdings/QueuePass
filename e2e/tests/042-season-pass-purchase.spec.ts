@@ -82,6 +82,7 @@ test(
   '042 S3: a customer buys a seated pass, and one of its tickets is admitted at the Ticket Booth',
   { tag: '@customer' },
   async ({ customerApp, browser, page }, testInfo) => {
+    test.setTimeout(150_000);
     const name = uniqueName(testInfo, 'pass gate');
     const seasonName = `${name} season`;
     const admin = await adminApi(browser, testInfo);
@@ -110,7 +111,9 @@ test(
 
     // Buy pass waits for a valid name, and says so.
     const box = page.getByRole('region', { name: 'Your pass' });
+    await expect(box).toContainText('Section A, Row 1, Seat 3, Standard, $55.00');
     await expect(box).toContainText('For 2 events');
+    await expect(box.getByRole('timer')).toHaveText(/^Time left: [45]:\d\d$/);
     const buyPass = box.getByRole('button', { name: 'Buy pass' });
     const needsName = box.getByText('Enter the name on tickets above to buy.');
     await expect(buyPass).toBeDisabled();
@@ -127,8 +130,12 @@ test(
     await expect(bought).toContainText('Total: $55.00');
     const passTickets = bought.getByRole('list', { name: 'Tickets in this pass' });
     await expect(passTickets.getByRole('listitem')).toHaveCount(2);
-    await expect(passTickets).toContainText(first!.name);
-    await expect(passTickets).toContainText(second!.name);
+    // FR-012: the pass price split evenly over the two games.
+    for (const game of [first!, second!]) {
+      await expect(passTickets.getByRole('listitem').filter({ hasText: game.name })).toContainText(
+        '$27.50',
+      );
+    }
 
     // My tickets: the first game's card says Season pass; its ticket's code is read off it.
     await bought.getByRole('link', { name: 'Go to My tickets' }).click();
@@ -137,6 +144,11 @@ test(
       .filter({ has: page.getByRole('heading', { name: first!.name }) });
     await expect(order).toContainText('Season pass');
     await expect(order).toContainText(seasonName);
+    const secondOrder = page
+      .getByRole('article')
+      .filter({ has: page.getByRole('heading', { name: second!.name }) });
+    await expect(secondOrder).toContainText('Season pass');
+    await expect(secondOrder).toContainText(seasonName);
     const line = await order
       .getByRole('list', { name: 'Tickets' })
       .getByRole('listitem')

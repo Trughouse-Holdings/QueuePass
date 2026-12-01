@@ -76,6 +76,9 @@ pub fn SeasonPage() -> impl IntoView {
                 }
                 Err(e) if e.status() == Some(401) => false,
                 Err(e) if e.status() == Some(404) => {
+                    // R9: a 404 replaces the Season, so its general-admission read stops (as
+                    // React's does).
+                    season.set(None);
                     state.set(Load::Missing);
                     true
                 }

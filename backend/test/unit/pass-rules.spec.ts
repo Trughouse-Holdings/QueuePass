@@ -136,6 +136,22 @@ describe('passTermsChanged (042 R7)', () => {
     expect(passTermsChanged(stored, saved())).toBe(false);
   });
 
+  it('is false when a save sends the same ids in upper case (review finding 4)', () => {
+    expect(
+      passTermsChanged(
+        stored,
+        saved({
+          eventIds: ['A', 'B'],
+          layoutId: 'l',
+          prices: [
+            { tierName: 'General', price: '50.00' },
+            { levelId: 'X', price: '100' },
+          ],
+        }),
+      ),
+    ).toBe(false);
+  });
+
   it('is true when the events, the layout or any price change', () => {
     expect(passTermsChanged(stored, saved({ eventIds: ['a'] }))).toBe(true);
     expect(passTermsChanged(stored, saved({ layoutId: null }))).toBe(true);

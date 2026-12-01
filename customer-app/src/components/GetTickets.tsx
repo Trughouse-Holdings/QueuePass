@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   ORDER_LIMITS,
@@ -102,11 +102,15 @@ export function GetTickets({
   const navigate = useNavigate();
   const id = event.id;
   // Spec 042 FR-025 (parity SP15): while the event's Season presale runs (by this browser's
-  // clock, from the event as loaded), single tickets can't be had: no seats, no form.
-  const presaleUntil =
-    event.singleSalesOpenAt && Date.parse(event.singleSalesOpenAt) > Date.now()
-      ? event.singleSalesOpenAt
-      : null;
+  // clock, from the event as loaded), single tickets can't be had: no seats, no form. Judged once
+  // per event read, as the Rust app does, so the panel doesn't change shape on a later render.
+  const presaleUntil = useMemo(
+    () =>
+      event.singleSalesOpenAt && Date.parse(event.singleSalesOpenAt) > Date.now()
+        ? event.singleSalesOpenAt
+        : null,
+    [event.singleSalesOpenAt],
+  );
   const seatedEvent = event.reservedSeating && presaleUntil === null;
   // Bumped after a refusal, so what is left is loaded again.
   const [reloads, setReloads] = useState(0);
