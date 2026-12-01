@@ -332,7 +332,7 @@ Expect conflicts in `customer-rust-app/core/tests/*` only with branches cut befo
 - [ ] T057 Run everything: `npm run ci` locally; the e2e suite in both Customer projects three
   times; the Backend suite in several time zones (`scripts/test-tz.mjs`); walk quickstart S1–S10 in
   both apps by hand; CI green on the final head
-- [ ] T058 Independent review of the implementation branch (a separate session); fix its findings;
+- [X] T058 Independent review of the implementation branch (a separate session); fix its findings;
   open the implementation PR with the closing keyword for #193 in its description, naming T025 (041's `update` and `cancel`) for
   Nate's review
 
@@ -415,4 +415,15 @@ Decisions the implementation made where the spec left a choice, recorded as the 
   route loop, and holds Row 2 Seat 2 (1280 px) or Seat 3 (375 px) in the React app, both apps
   showing it held within one hold read; its timeout went from 420 s to 600 s.
 - The 042 browser tests use customer indices 13, 17 and 18 and agent index 1.
+- `040 S11` also buys a pass in its set-up (My tickets' "Season pass", SP16) and opens a seated
+  event in its presale (SP15); Pass bought (SL16) appears only after a buy in the page, so `042 S3`
+  checks it in each Customer app rather than S11 box for box. Its timeout is 900 s.
+- CI's `test` job timeout went from 30 to 45 minutes: main's job already took 20–30 minutes, and
+  042's tests took it past 30 on one run (cancelled at the limit while passing).
+- T057 stays open for its hand walk of quickstart S1–S10 in both apps: this PC can't build the
+  app images for a running stack. Everything else in it is done: `npm run ci` three times, the
+  Backend suite in UTC, Los Angeles and Honolulu, and the e2e suite in both Customer projects on
+  CI, where S1, S3 and S6 are walked in both apps and `040 S11` compares the Season pages.
+- The independent review (T058) found 11 points; all fixed except its finding 3, the logout race
+  noted under Backend above, which R4's two-transaction logout (required by R2) implies.
 
