@@ -321,6 +321,47 @@ pub mod ops {
     pub fn entry_key(ticket_id: &str) -> Call {
         Call::new(Method::Get, format!("/me/tickets/{ticket_id}/entry-key"))
     }
+
+    // Spec 042: Season tickets and the Season page (SeasonTickets.tsx, SeasonPage.tsx,
+    // use-season-map.ts, use-pass-hold.ts, SeasonPassBox.tsx).
+    pub fn list_seasons() -> Call {
+        Call::new(Method::Get, "/seasons".into())
+    }
+    pub fn get_season(id: &str) -> Call {
+        Call::new(Method::Get, format!("/seasons/{id}"))
+    }
+    /// The Season's map, read again rather than streamed (042 R8).
+    pub fn get_season_venue_map(season_id: &str) -> Call {
+        Call::new(Method::Get, format!("/seasons/{season_id}/venue-map"))
+    }
+    pub fn get_season_venue_map_section(season_id: &str, section_id: &str) -> Call {
+        Call::new(
+            Method::Get,
+            format!("/seasons/{season_id}/venue-map/sections/{section_id}"),
+        )
+    }
+    pub fn get_my_pass_hold(season_id: &str) -> Call {
+        Call::new(Method::Get, format!("/seasons/{season_id}/pass-hold"))
+    }
+    /// `PassHoldInput`: `{ seat }`.
+    pub fn hold_season_seat(season_id: &str, seat: &SeatRef) -> Call {
+        Call::new(Method::Post, format!("/seasons/{season_id}/pass-hold"))
+            .json(&json!({ "seat": seat.json() }))
+    }
+    /// No body.
+    pub fn release_season_seat(season_id: &str) -> Call {
+        Call::new(
+            Method::Post,
+            format!("/seasons/{season_id}/pass-hold/release"),
+        )
+    }
+    /// `SeasonPassInput`: `{ holderName, tierName?, requestId }` (`core::pass_hold::pass_body`).
+    pub fn buy_season_pass(season_id: &str, body: &Value) -> Call {
+        Call::new(Method::Post, format!("/seasons/{season_id}/passes")).json(body)
+    }
+    pub fn list_my_passes() -> Call {
+        Call::new(Method::Get, "/me/passes".into())
+    }
 }
 
 /// Where the signed-in customer's current access token comes from.
@@ -470,6 +511,16 @@ impl ApiClient {
         ticket_id: &str,
     ) -> Result<types::TicketEntryKey, ApiError> {
         self.send(ops::entry_key(ticket_id)).await
+    }
+
+    pub async fn list_seasons(&self) -> Result<Vec<types::Season>, ApiError> {
+        self.send(ops::list_seasons()).await
+    }
+    pub async fn get_season(&self, id: &str) -> Result<types::Season, ApiError> {
+        self.send(ops::get_season(id)).await
+    }
+    pub async fn release_season_seat(&self, season_id: &str) -> Result<(), ApiError> {
+        self.send_empty(ops::release_season_seat(season_id)).await
     }
 }
 

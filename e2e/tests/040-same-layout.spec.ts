@@ -9,16 +9,19 @@ import { expect, request, test, type Locator, type Page } from '@playwright/test
 import {
   addTier,
   apiFor,
+  buyPass,
   buyTickets,
   createEvent,
   createVenue,
+  holdPassSeat,
   holdSeats,
+  seasonOnSale,
   seatAt,
   seatedEvent,
   type Event,
 } from '../fixtures/api';
 import { API_BASE, APPS, adminFor, customerFor } from '../fixtures/apps';
-import { PLACES, startsInHours, uniqueName } from '../fixtures/data';
+import { PLACES, nextMinute, startsInHours, uniqueName } from '../fixtures/data';
 import { signIn } from '../fixtures/sign-in';
 
 const REACT = APPS.customer;
@@ -120,15 +123,15 @@ async function expectSameLayout(react: Page, rust: Page, route: string): Promise
   const [reactMain, rustMain] = [await settled(react), await settled(rust)];
   const path = route.split('?')[0]!;
   // Cards that load after the page (Get tickets, the seat map) are waited for in both. Venues
-  // lists every venue, which tests running beside this one add to: both are reloaded until
-  // they list the same venues.
+  // lists every venue, and Season tickets every Season on sale (spec 042 research R16), which
+  // tests running beside this one add to: both are reloaded until they list the same.
   await expect
     .poll(
       async () => {
         const same =
           normalized(await rustMain.ariaSnapshot(), path) ===
           normalized(await reactMain.ariaSnapshot(), path);
-        if (!same && path === '/venues') {
+        if (!same && (path === '/venues' || path === '/events/seasons')) {
           await Promise.all([react.reload(), rust.reload()]);
           await Promise.all([settled(react), settled(rust)]);
         }
@@ -207,7 +210,7 @@ async function addImages(page: Page, event: Event, colors: string[]): Promise<vo
 test('040 S11: every page has the same structure and arrangement in both Customer apps, at desktop and phone width', async ({
   browser,
 }, testInfo) => {
-  test.setTimeout(420_000);
+  test.setTimeout(900_000);
   const name = uniqueName(testInfo, 'same layout');
 
   // Set-up: a seated event with seats held by the customer, held by another, and sold; a general
@@ -259,6 +262,74 @@ test('040 S11: every page has the same structure and arrangement in both Custome
     capacity: 50,
   });
   const empty = await createVenue(admin.api, PLACES.chicago, `${name} empty room`);
+  // Spec 042 (research R16): a Season whose pass sales end a few seconds after it is put on sale
+  // (made first, so its wait overlaps the set-up; waited for below, so it never changes during a
+  // comparison), a seated Season of two games on the seated event's layout (the customer buys a
+  // pass of it, for My tickets' "Season pass"), a general-admission Season of two shows, and a
+  // seated Season in its presale (its first game's Get tickets).
+  const gaShows = async (what: string, days: number[]): Promise<Event[]> => {
+    const out: Event[] = [];
+    for (const d of days) {
+      const show = await createEvent(admin.api, gaVenue, {
+        name: `${name} ${what} ${d}`,
+        startsAt: startsInHours(24 * d),
+        endsAt: startsInHours(24 * d + 3),
+        capacity: 50,
+      });
+      await addTier(admin.api, show, { name: 'General', price: '20.00', quantity: 50 });
+      out.push(show);
+    }
+    return out;
+  };
+  const seatedGames = async (what: string, days: number[]): Promise<Event[]> => {
+    const out: Event[] = [];
+    for (const d of days) {
+      out.push(
+        await createEvent(admin.api, seated.venue, {
+          name: `${name} ${what} ${d}`,
+          startsAt: startsInHours(24 * d),
+          endsAt: startsInHours(24 * d + 3),
+          seating: { layout: seated.layout, prices: { Standard: '25.00', Premium: '40.00' } },
+        }),
+      );
+    }
+    return out;
+  };
+  const endedShows = await gaShows('ended show', [16, 17]);
+  const endedSeason = await seasonOnSale(admin.api, gaVenue, {
+    name: `${name} ended series`,
+    kind: 'ga',
+    sport: 'SOCCER',
+    team: `${name} FC`,
+    events: endedShows,
+    tierPrices: { General: '30.00' },
+    salesEndAt: nextMinute(),
+  });
+  const seatedSeason = await seasonOnSale(admin.api, seated.venue, {
+    name: `${name} season`,
+    layout: seated.layout,
+    events: await seatedGames('season game', [12, 13]),
+    prices: { Standard: '45.00', Premium: '75.00' },
+    salesEndAt: startsInHours(24 * 11),
+  });
+  const gaSeason = await seasonOnSale(admin.api, gaVenue, {
+    name: `${name} series`,
+    kind: 'ga',
+    sport: null,
+    team: null,
+    events: await gaShows('series show', [14, 15]),
+    tierPrices: { General: '35.00' },
+    salesEndAt: startsInHours(24 * 13),
+  });
+  const presaleGames = await seatedGames('presale game', [19, 20]);
+  await seasonOnSale(admin.api, seated.venue, {
+    name: `${name} presale season`,
+    layout: seated.layout,
+    events: presaleGames,
+    prices: { Standard: '45.00', Premium: '75.00' },
+    salesEndAt: startsInHours(24 * 18),
+    singleSalesOpenAt: startsInHours(24 * 17),
+  });
 
   // Index 15: 026's repeats use 11 + the repeat index (one run: 11); 16 holds a seat for "held".
   const username = customerFor(testInfo, 15);
@@ -278,9 +349,25 @@ test('040 S11: every page has the same structure and arrangement in both Custome
     await seatAt(customer.api, seated.layout, 'A', '1', '4'),
   ]);
   await buyTickets(customer.api, cancelled, { quantity: 1, holderName: 'Jordan Lee' });
+  const lastBuy = Date.now();
   await admin.api.call('POST', `/events/${cancelled.id}/cancel`);
   await admin.close();
   const ticketId = order.tickets[0]!.id;
+  // The ended Season's pass sales are over before any page is compared.
+  await expect
+    .poll(() => Date.now() > new Date(endedSeason.salesEndAt).getTime() + 2_000, {
+      timeout: 90_000,
+    })
+    .toBe(true);
+  // A pass of the seated Season (spec 042 SP16), its buy more than 5 s after the last order so the
+  // BUY limit (3 in 5 s, spec 026) is never met.
+  await expect.poll(() => Date.now() > lastBuy + 5_500, { timeout: 10_000 }).toBe(true);
+  await holdPassSeat(
+    customer.api,
+    seatedSeason,
+    await seatAt(customer.api, seated.layout, 'A', '1', '1'),
+  );
+  await buyPass(customer.api, seatedSeason, { holderName: 'Jordan Lee' });
 
   const q = encodeURIComponent(name);
   const routes = [
@@ -295,11 +382,17 @@ test('040 S11: every page has the same structure and arrangement in both Custome
     `/events/${ga.id}`,
     `/events/${tiered.id}`,
     `/events/${cancelled.id}`,
+    `/events/${presaleGames[0]!.id}`,
     '/my-tickets',
     '/cart',
     `/my-tickets/${ticketId}/print`,
     `/my-tickets/${ticketId}/entry-code`,
     '/no-such-page',
+    '/events/seasons',
+    `/events/seasons/${seatedSeason.id}`,
+    `/events/seasons/${gaSeason.id}`,
+    `/events/seasons/${endedSeason.id}`,
+    '/events/seasons/00000000-0000-4000-8000-000000000000',
   ];
 
   try {
@@ -363,9 +456,42 @@ test('040 S11: every page has the same structure and arrangement in both Custome
           });
         }
       });
+      // Spec 042 (research R16): the seated Season's page with a pass seat held, its section open.
+      // A different seat at each width, held in one app and seen in both (each reads the hold
+      // every 5 s), released at the end of the step.
+      await test.step(`the Season map, a held pass seat's section open, at ${width} px`, async () => {
+        const route = `/events/seasons/${seatedSeason.id}`;
+        await open(react, REACT.url, route);
+        await open(rust, RUST.url, route);
+        const map = (page: Page) =>
+          page
+            .getByRole('region', { name: 'Buy a season pass' })
+            .getByRole('group', { name: 'Main floor map' });
+        for (const page of [react, rust]) {
+          await map(page)
+            .getByRole('button', { name: /^Section A, / })
+            .click();
+        }
+        const n = width === 1280 ? 2 : 3;
+        const seat = (page: Page) =>
+          map(page).getByRole('button', { name: new RegExp(`^Row 2, Seat ${n}, `) });
+        try {
+          await seat(react).click();
+          for (const page of [react, rust]) {
+            await expect(seat(page)).toHaveAccessibleName(/held by you$/, { timeout: 15_000 });
+            await expect(page.getByRole('region', { name: 'Your pass' })).toContainText(
+              'For 2 events',
+            );
+          }
+          await expectSameLayout(react, rust, route);
+        } finally {
+          await customer.api.call('POST', `/seasons/${seatedSeason.id}/pass-hold/release`);
+        }
+      });
       await context.close();
     }
   } finally {
+    await customer.api.call('POST', `/seasons/${seatedSeason.id}/pass-hold/release`);
     await customer.api.call('POST', '/me/reservations/release');
     await other.api.call('POST', '/me/reservations/release');
     await customer.close();

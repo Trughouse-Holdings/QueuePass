@@ -426,6 +426,8 @@ fn the_unknown_outcome_keeps_the_entry_and_check_again_resends_the_same_id() {
         panic!()
     };
     assert_eq!(body["requestId"], "same");
+    // Spec 042 review: the first request as it was sent, not the name on the page now.
+    assert_eq!(body["holderName"], "Jordan Lee");
     cart.on_buy_answer("e1", Ok(order("e1")), 3_500.0);
     assert_eq!(cart.confirmed.len(), 1);
     assert_eq!(cart.status, None, "no 'ended' said for it");
@@ -544,6 +546,25 @@ fn another_refusal_stays_in_the_entry_with_its_message() {
         cart.shown()[0].notice.as_deref(),
         Some("The purchase was refused.")
     );
+}
+
+/// Spec 042 SP15 (FR-018): a `409 SEASON_PRESALE` at checkout shows its message as other `409`s do.
+#[test]
+fn a_presale_refusal_shows_its_message_in_the_entry() {
+    let mut cart = cart_with(vec![reservation("e1", &[5], 300)], 0.0);
+    cart.press("e1", true, "Jordan Lee", || "r".into());
+    let message = "Single tickets for Early Show go on sale Dec 1, 2026, 12:00 PM EST.";
+    cart.on_buy_answer(
+        "e1",
+        Err(refusal(
+            409,
+            json!({ "error": { "code": "SEASON_PRESALE", "message": message,
+                               "details": { "singleSalesOpenAt": "2026-12-01T17:00:00.000Z" } } }),
+        )),
+        1_000.0,
+    );
+    assert_eq!(cart.shown()[0].notice.as_deref(), Some(message));
+    assert_ne!(cart.view(), CartView::Empty);
 }
 
 // ------------------------------------------------------------------------------ vanished (C8)

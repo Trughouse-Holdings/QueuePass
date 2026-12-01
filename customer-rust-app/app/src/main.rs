@@ -10,6 +10,7 @@ mod download;
 mod load;
 mod oidc_glue;
 mod pages;
+mod poll;
 mod routes;
 mod seat_stream;
 mod shell;

@@ -11,6 +11,7 @@ pub mod seated;
 use customer_rust_core::{
     api::types::{Availability, Event},
     event_page::{SalesAnswer, sales_answer},
+    seasons::event_presale,
 };
 use leptos::prelude::*;
 
@@ -40,7 +41,11 @@ pub fn GetTickets(
     });
     let on_sales = Some(on_availability);
     let on_event_changed = Some(on_event_changed);
-    if event.reserved_seating {
+    // Spec 042 SP15 (FR-025): while the event's Season presale runs (by this browser's clock,
+    // from the event as loaded), single tickets can't be had: no seats, no form, so a seated
+    // event opens no seat map either.
+    let presale = event_presale(&event, crate::util::now_ms()).is_some();
+    if event.reserved_seating && !presale {
         view! { <seated::Seated event on_sales on_event_changed/> }.into_any()
     } else {
         view! { <general::General event on_sales on_event_changed/> }.into_any()

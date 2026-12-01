@@ -18,6 +18,13 @@ pub fn AppRoutes() -> impl IntoView {
                     // The event list is the landing page (spec 003); `/` stays `/`.
                     <Route path=path!("") view=pages::event_list::EventList/>
                     <Route path=path!("events") view=pages::event_list::EventList/>
+                    // Spec 042 FR-001, FR-003 (R14): declared before `events/:id`, so
+                    // `/events/seasons` never opens the event page.
+                    <Route path=path!("events/seasons") view=pages::season_tickets::SeasonTickets/>
+                    <Route
+                        path=path!("events/seasons/:id")
+                        view=pages::season_page::SeasonPage
+                    />
                     <Route path=path!("events/:id") view=pages::event_detail::EventDetail/>
                     <Route path=path!("venues") view=pages::venue_list::VenueList/>
                     <Route path=path!("venues/:id") view=pages::venue_detail::VenueDetail/>

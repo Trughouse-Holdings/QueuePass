@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   ORDER_LIMITS,
@@ -31,6 +31,7 @@ import {
   sumUsd,
   totalUsd,
   usd,
+  when,
 } from '../format';
 import type { ChosenSeat, Reservation } from '../seats';
 import { useBuy, useWaits, type Wait } from '../use-buy';
@@ -100,7 +101,17 @@ export function GetTickets({
   const { api, signIn, accessToken } = useAuth();
   const navigate = useNavigate();
   const id = event.id;
-  const seatedEvent = event.reservedSeating;
+  // Spec 042 FR-025 (parity SP15): while the event's Season presale runs (by this browser's
+  // clock, from the event as loaded), single tickets can't be had: no seats, no form. Judged once
+  // per event read, as the Rust app does, so the panel doesn't change shape on a later render.
+  const presaleUntil = useMemo(
+    () =>
+      event.singleSalesOpenAt && Date.parse(event.singleSalesOpenAt) > Date.now()
+        ? event.singleSalesOpenAt
+        : null,
+    [event.singleSalesOpenAt],
+  );
+  const seatedEvent = event.reservedSeating && presaleUntil === null;
   // Bumped after a refusal, so what is left is loaded again.
   const [reloads, setReloads] = useState(0);
   const availability = useLoad<Availability>(`availability:${id}:${reloads}`, (a) =>
@@ -458,6 +469,9 @@ export function GetTickets({
     nameProblem === null &&
     phase.kind === 'choosing';
 
+  // Spec 042 review: while an order is being confirmed, what it buys can't be changed (the form
+  // gives way to the unknown outcome if its answer is lost, and Check again repeats it as sent).
+  const confirming = phase.kind === 'confirming';
   const choose = (change: () => void): void => {
     change();
     buyer.reset();
@@ -607,6 +621,15 @@ export function GetTickets({
           </p>
           <p>{closed}</p>
         </>
+      ) : presaleUntil ? (
+        <>
+          <p>{`Single tickets on sale from ${when(presaleUntil, event.location.timeZone)}.`}</p>
+          {event.season && (
+            <p>
+              <Link to={`/events/seasons/${event.season.id}`}>Buy a season pass</Link>
+            </p>
+          )}
+        </>
       ) : reached && !reservation ? (
         <p className="banner banner--conflict">{reached}</p>
       ) : (
@@ -630,7 +653,7 @@ export function GetTickets({
                   name="tier"
                   value={t.id}
                   checked={tierId === t.id}
-                  disabled={tierLeft(t.id) === 0}
+                  disabled={tierLeft(t.id) === 0 || confirming}
                   onChange={() => choose(() => setTierId(t.id))}
                 />{' '}
                 {tierLeft(t.id) === 0
@@ -656,6 +679,7 @@ export function GetTickets({
             Quantity{' '}
             <select
               value={Math.min(quantity, maxQuantity)}
+              disabled={confirming}
               onChange={(e) => choose(() => setQuantity(Number(e.target.value)))}
             >
               {Array.from({ length: maxQuantity }, (_, i) => i + 1).map((n) => (
@@ -706,6 +730,7 @@ export function GetTickets({
             nameError !== null ? 'holder-name-hint holder-name-error' : 'holder-name-hint'
           }
           aria-invalid={nameError !== null ? true : undefined}
+          disabled={confirming}
           onChange={(e) => choose(() => setHolderName(e.target.value))}
           onBlur={() => setNameTouched(true)}
         />

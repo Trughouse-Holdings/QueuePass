@@ -7,12 +7,15 @@ pub mod address_link;
 pub mod banners;
 pub mod event_card;
 pub mod event_filters;
+pub mod events_tabs;
 pub mod gallery;
 pub mod get_tickets;
 pub mod hold_countdown;
 pub mod holder_name_field;
 pub mod link;
 pub mod order_confirmation;
+pub mod pass_confirmation;
+pub mod season_pass_box;
 pub mod ticket_qr;
 
 pub use address_link::AddressLink;

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type {
+  ApiComponents,
   Availability,
   Event,
   Location,
@@ -525,3 +526,90 @@ export async function openSection(name: string) {
 /** Spec 038: a seat of the open section on the map, by its row and seat labels, whatever its state. */
 export const seatOf = (row: number | string, seat: number | string) =>
   within(mapDrawing()).getByRole('button', { name: new RegExp(`^Row ${row}, Seat ${seat}, `) });
+
+/** Spec 042: a Season as `listSeasons` and `getSeason` give it; on sale, seated, 3 events. */
+export type SeasonFixture = ApiComponents['schemas']['Season'];
+export const season = (over: Partial<SeasonFixture> = {}): SeasonFixture => ({
+  id: 'sea1',
+  name: 'Cardinals 2026–27',
+  sport: 'BASKETBALL',
+  team: 'Louisville Cardinals',
+  locationId: 'v1',
+  venueName: 'Alpha Arena',
+  timeZone: 'America/New_York',
+  layoutId: 'lay-1',
+  layoutName: 'Arena',
+  status: 'ON_SALE',
+  // 7:00 PM in New York.
+  salesEndAt: '2026-11-30T00:00:00.000Z',
+  singleSalesOpenAt: null,
+  maxPassesPerCustomer: null,
+  salesOpen: true,
+  publishedAt: stamp,
+  cancelledAt: null,
+  events: [
+    {
+      id: 'e1',
+      name: 'Game 1',
+      startsAt: '2026-12-01T23:00:00.000Z',
+      endsAt: '2026-12-02T02:00:00.000Z',
+      status: 'SCHEDULED',
+    },
+    {
+      id: 'e2',
+      name: 'Game 2',
+      startsAt: '2026-12-08T23:00:00.000Z',
+      endsAt: '2026-12-09T02:00:00.000Z',
+      status: 'SCHEDULED',
+    },
+    {
+      id: 'e3',
+      name: 'Game 3',
+      startsAt: '2026-12-15T23:00:00.000Z',
+      endsAt: '2026-12-16T02:00:00.000Z',
+      status: 'SCHEDULED',
+    },
+  ],
+  prices: [{ levelId: 'l-std', levelName: 'Standard', tierName: null, price: '120.00' }],
+  passesSold: null,
+  passRevenue: null,
+  createdAt: stamp,
+  updatedAt: stamp,
+  ...over,
+});
+
+/**
+ * Spec 042 (research R8): a seated Season's venue map, as `getSeasonVenueMap` and
+ * `getSeasonVenueMapSection` give it (`seq` 0), with the routes that answer them for `seasonId`.
+ */
+export function seasonMap(
+  sections: SectionFixture[],
+  { seasonId = 'sea1', levels = [{ ...STANDARD, price: '120.00' }] } = {},
+) {
+  const m = seatedMap(sections, { levels, seq: 0 });
+  const routes: Record<string, Response> = {
+    [`GET /seasons/${seasonId}/venue-map`]: json(m.map),
+    ...Object.fromEntries(
+      sections.map((f) => [
+        `GET /seasons/${seasonId}/venue-map/sections/${f.sectionId}`,
+        json(m.section(f.sectionId)),
+      ]),
+    ),
+  };
+  return { ...m, routes };
+}
+
+/** Spec 042: a live pass hold, as `getMyPassHold` and `holdSeasonSeat` give it. */
+export type PassHoldFixture = ApiComponents['schemas']['PassHold'];
+export const passHold = (over: Partial<PassHoldFixture> = {}): PassHoldFixture => ({
+  id: 'ph1',
+  seasonId: 'sea1',
+  seat: { section: 'A', row: 1, seat: 2, rowLabel: '1', seatLabel: '2' },
+  levelName: 'Standard',
+  price: '120.00',
+  eventIds: ['e1', 'e2', 'e3'],
+  createdAt: '2026-10-01T12:00:00.000Z',
+  expiresAt: '2026-10-01T12:05:00.000Z',
+  secondsLeft: 300,
+  ...over,
+});

@@ -48,6 +48,7 @@ use customer_rust_core::api::types::{Availability, Event, TicketTier};
 use customer_rust_core::availability::{PanelBody, from_price, panel_body, started_note};
 use customer_rust_core::buy::{Buy, RateLimitedAction, Waits};
 use customer_rust_core::load::Load;
+use customer_rust_core::seasons::{BUY_A_PASS, EventPresale, event_presale};
 use customer_rust_core::time::to_iso_string;
 use leptos::{html, prelude::*, task::spawn_local};
 
@@ -315,12 +316,16 @@ enum Body {
     Unknown,
     Closed(&'static str, &'static str),
     Reached(String),
+    /// Spec 042 SP15: single tickets not on sale yet (a Season's presale).
+    Presale(EventPresale),
     Form,
 }
 
 /// The Get tickets frame (step 3 of the interface).
 #[component]
 pub fn GetTicketsFrame(panel: Panel, children: ChildrenFn) -> impl IntoView {
+    // Spec 042 SP15 (FR-018): by the browser's clock when the panel opens, as the page's load.
+    let presale = panel.event.with_value(|e| event_presale(e, now_ms()));
     let stage = Memo::new(move |_| {
         let gone = panel.map_gone.get();
         let left = panel.availability.with(Option::is_some);
@@ -348,10 +353,12 @@ pub fn GetTicketsFrame(panel: Panel, children: ChildrenFn) -> impl IntoView {
             return Body::Unknown;
         }
         let reserved = panel.has_reservation.get();
+        let presale = presale.clone();
         panel
             .availability
             .with(|a| match a.as_ref().map(|a| panel_body(a, reserved)) {
                 Some(PanelBody::Closed { badge, text }) => Body::Closed(badge, text),
+                _ if presale.is_some() => Body::Presale(presale.expect("a presale")),
                 Some(PanelBody::Reached(text)) => Body::Reached(text),
                 _ => Body::Form,
             })
@@ -401,6 +408,19 @@ pub fn GetTicketsFrame(panel: Panel, children: ChildrenFn) -> impl IntoView {
             Body::Reached(text) => {
                 view! { <p class="banner banner--conflict">{text}</p> }.into_any()
             }
+            Body::Presale(p) => view! {
+                <p>{p.text}</p>
+                {p
+                    .season_href
+                    .map(|href| {
+                        view! {
+                            <p>
+                                <AppLink href=href>{BUY_A_PASS}</AppLink>
+                            </p>
+                        }
+                    })}
+            }
+            .into_any(),
             Body::Form => children().into_any(),
         };
         view! {

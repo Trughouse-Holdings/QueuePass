@@ -94,8 +94,9 @@ describe('Contract route and role coverage', () => {
           .sort(),
       ),
     );
-    // The feature's two operations, so an empty match on both sides cannot pass.
-    expect([...limits.values()].sort()).toEqual(['BUY', 'HOLD']);
+    // The feature's two kinds, so an empty match on both sides cannot pass. Spec 042 (R5): each
+    // kind now limits two operations, a single ticket's and a pass's.
+    expect([...limits.values()].sort()).toEqual(['BUY', 'BUY', 'HOLD', 'HOLD']);
   });
 
   it('enforces exactly the roles the contract declares for each operation', () => {

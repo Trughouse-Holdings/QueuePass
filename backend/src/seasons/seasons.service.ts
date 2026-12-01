@@ -6,10 +6,10 @@ import { conflict } from '../common/conflict';
 import { LOCKING_TX } from '../common/event-lock';
 import { checkEventTime } from '../events/event-time';
 import { PrismaService } from '../prisma/prisma.service';
-import { closeHolds, closeRunOut, fromHeld } from '../reservations/holds';
-import { sequence, toChanges, type SeatChanges, type SeatMove } from '../seating/seat-changes';
+import { sequence, toChanges, type SeatChanges } from '../seating/seat-changes';
 import { SeatEventsService } from '../seating/seat-events.service';
 import { SeasonInputDto } from './dto/season-input.dto';
+import { endSeasonPassHolds, passTermsChanged } from './passes/end-season-pass-holds';
 import { lockSeasonWrite, SeasonVenueMoved, type LockedSeason } from './season-lock';
 import {
   eventProblems,
@@ -152,7 +152,7 @@ export class SeasonsService {
    */
   async update(id: string, dto: SeasonInputDto): Promise<SeasonResponse> {
     try {
-      return await this.underSeasonLock(
+      const { response, published } = await this.underSeasonLock(
         id,
         async (tx, season, zone) => {
           if (season.status === 'CANCELLED') throw seasonCancelled(season);
@@ -189,16 +189,43 @@ export class SeasonsService {
             alreadyIn: new Set(storedIds),
             complete: season.status === 'ON_SALE',
           });
+          // Spec 042 (T025; research R7): a save that changes the events, the layout or any price
+          // ends every live pass hold of the Season, as `cancel` does, so a pass is never bought
+          // on a hold made under other events or prices. Read before the prices are replaced.
+          const ends = passTermsChanged(
+            {
+              eventIds: storedIds,
+              layoutId: season.layoutId,
+              prices: await tx.seasonPrice.findMany({ where: { seasonId: id } }),
+            },
+            dto,
+          );
           await tx.seasonEvent.deleteMany({ where: { seasonId: id } });
           await tx.seasonPrice.deleteMany({ where: { seasonId: id } });
           await tx.season.update({
             where: { id },
             data: { ...this.columns(plan.rules), ...this.children(plan.rules) },
           });
-          return this.respond(tx, id);
+          const published: { eventId: string; changes: SeatChanges }[] = [];
+          if (ends) {
+            // Every stored and new event is already locked (`lockSeasonWrite`); the pass holds'
+            // reservations are at the stored ones.
+            const freed = await endSeasonPassHolds(tx, id, storedIds);
+            const layouts = await tx.event.findMany({
+              where: { id: { in: storedIds } },
+              select: { id: true, layoutId: true },
+            });
+            for (const e of layouts) {
+              const changes = await toChanges(tx, e.layoutId, freed.get(e.id) ?? [], 'open');
+              published.push({ eventId: e.id, changes: await sequence(tx, e.id, changes) });
+            }
+          }
+          return { response: await this.respond(tx, id), published };
         },
         { locationId: dto.locationId, eventIds: dto.eventIds },
       );
+      for (const p of published) this.seatEvents.publish(p.eventId, p.changes);
+      return response;
     } catch (err) {
       throw await this.namedEventConflict(err, dto.eventIds, id);
     }
@@ -245,33 +272,19 @@ export class SeasonsService {
       if (season.status === 'CANCELLED') throw seasonCancelled(season);
       const now = await databaseNow(tx);
 
-      const holds = await tx.seasonPassHold.findMany({
-        where: { seasonId: id, endedAt: null },
-        select: { id: true, reservations: { select: { id: true } } },
-      });
-      const holdReservations = new Set(holds.flatMap((h) => h.reservations.map((r) => r.id)));
       const events = await tx.seasonEvent.findMany({
         where: { seasonId: id },
         select: { event: { select: { id: true, layoutId: true } } },
         orderBy: { eventId: 'asc' },
       });
-      const freed = new Map<string, SeatMove[]>();
-      for (const { event } of events) {
-        // As every locked path does first (spec 015 R3): reservations whose 5 minutes ran out end
-        // at their expiry, and their seats are freed too.
-        const ranOut = await closeRunOut(tx, event.id);
-        const held = await closeHolds(tx, event.id, (h) => holdReservations.has(h.reservationId));
-        freed.set(event.id, [...fromHeld(ranOut), ...fromHeld(held)]);
-      }
-      if (holds.length > 0) {
-        const ids = holds.map((h) => h.id);
-        await tx.$executeRaw`
-          UPDATE "SeatReservation" SET "endedAt" = greatest(now(), "createdAt")
-          WHERE "passHoldId" = ANY(${ids}::uuid[]) AND "endedAt" IS NULL`;
-        await tx.$executeRaw`
-          UPDATE "SeasonPassHold" SET "endedAt" = greatest(now(), "createdAt")
-          WHERE "id" = ANY(${ids}::uuid[]) AND "endedAt" IS NULL`;
-      }
+      // Spec 042 (T025; research R2, R4): the live pass holds end whole, their rows locked in id
+      // order first; at each event, run-out reservations end at their expiry (spec 015 R3) and
+      // the pass holds' holds end CLOSED.
+      const freed = await endSeasonPassHolds(
+        tx,
+        id,
+        events.map((e) => e.event.id),
+      );
 
       const passOrders = { status: 'CONFIRMED' as const, seasonPass: { seasonId: id } };
       const sold = await tx.ticket.findMany({

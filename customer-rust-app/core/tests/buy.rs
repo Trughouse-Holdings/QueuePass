@@ -290,9 +290,56 @@ fn a_change_to_what_is_bought_starts_a_new_purchase() {
     let mut w = Waits::default();
     let mut next = ids();
     b.press(&w, &mut next);
-    b.answer(Err(ApiError::Unreachable), &mut w, 0.0);
+    // Refused for the limit: nothing was recorded and the purchase is open to change.
+    b.answer(Err(limited(json!(1))), &mut w, 0.0);
+    let w = Waits::default();
     b.reset();
     assert_eq!(b.press(&w, &mut next).as_deref(), Some("req-2"));
+}
+
+/// Spec 042 review: a change made while the order is in flight or its outcome unknown starts no
+/// new purchase, and Check again sends the first request again as it was (else a second order).
+#[test]
+fn check_again_repeats_the_first_request_whatever_changed_meanwhile() {
+    let mut b = Buy::default();
+    let mut w = Waits::default();
+    let mut next = ids();
+    let first = b.press(&w, &mut next).unwrap();
+    let sent = b.body(order_body(None, "Jordan Lee", 2, &first));
+    // Edited while in flight.
+    b.reset();
+    assert_eq!(
+        b.answer(Err(ApiError::Unreachable), &mut w, 0.0),
+        BuyOutcome::Unknown
+    );
+    // And while the outcome is unknown.
+    b.reset();
+    let again = b.press(&w, &mut next).unwrap();
+    assert_eq!(again, "req-1");
+    assert_eq!(b.body(order_body(None, "Someone Else", 3, &again)), sent);
+}
+
+/// Spec 042 review: once Check again's answer is a refusal, the next buy is a new purchase with
+/// the page's body, not the body first sent.
+#[test]
+fn after_a_refused_check_again_the_next_buy_sends_the_page_as_it_is() {
+    let mut b = Buy::default();
+    let mut w = Waits::default();
+    let mut next = ids();
+    let first = b.press(&w, &mut next).unwrap();
+    b.body(order_body(None, "Jordan Lee", 2, &first));
+    b.answer(Err(ApiError::Unreachable), &mut w, 0.0);
+    let again = b.press(&w, &mut next).unwrap();
+    b.body(order_body(None, "Someone Else", 3, &again));
+    let refusal = status(409, "SOLD_OUT", "Sold out.", None);
+    assert_eq!(
+        b.answer(Err(refusal.clone()), &mut w, 0.0),
+        BuyOutcome::Refused(refusal)
+    );
+    let fresh_id = b.press(&w, &mut next).unwrap();
+    assert_eq!(fresh_id, "req-2");
+    let fresh = order_body(None, "Someone Else", 1, &fresh_id);
+    assert_eq!(b.body(fresh.clone()), fresh);
 }
 
 // ------------------------------------------------------------------ rate-limit.test.tsx

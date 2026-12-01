@@ -53,6 +53,11 @@ export interface TestAppOptions {
    * buying and holding alike; or a pair for each kind.
    */
   attemptLimits?: 'defaults' | LimitPair | { BUY: LimitPair; HOLD: LimitPair };
+  /**
+   * Spec 042 (T021): the hold sweep's interval in milliseconds. Unset, 0: no timer, and tests call
+   * `HoldSweeper.sweepOnce()` themselves; a race test sets it to run the sweep beside requests.
+   */
+  sweepIntervalMs?: number;
 }
 
 /**
@@ -115,7 +120,7 @@ export async function createTestApp(options: TestAppOptions = {}): Promise<TestC
     .useValue(clock)
     // Spec 015 research R4: no sweep timer in tests; they call HoldSweeper.sweepOnce().
     .overrideProvider(HOLD_SWEEP_INTERVAL_MS)
-    .useValue(0)
+    .useValue(options.sweepIntervalMs ?? 0)
     .compile();
 
   const app = moduleRef.createNestApplication();
