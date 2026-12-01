@@ -147,3 +147,93 @@ export async function sectionSeatStates(
     seats: rows.filter((r) => r.seat !== null) as SectionSeatState[],
   };
 }
+
+/**
+ * Spec 042 FR-004 (research R8; contract 2.2.1): every seat of a Season's layout counted per section
+ * and resolved level by its state across the Season's events not cancelled (`eventIds`): `offSale`
+ * if off sale at any, else `sold` if sold at any, else `reserved` if held at any, else `open`, the
+ * order `SEAT_STATE_SQL` uses for one event. One statement: the seats off sale, sold and held at
+ * any of the events are each gathered once by event (the `(eventId, …)` indexes), then joined to
+ * the layout's seats. Rows in section position, then level rank order.
+ */
+export async function countSeasonSeatStates(
+  db: Pick<Prisma.TransactionClient, '$queryRaw'>,
+  layoutId: string,
+  eventIds: readonly string[],
+): Promise<SectionLevelCounts[]> {
+  return db.$queryRaw<SectionLevelCounts[]>`
+    WITH ev AS (SELECT unnest(${[...eventIds]}::uuid[]) AS "id"),
+    off AS (
+      SELECT DISTINCT o."seatId" FROM "EventOffSaleSeat" o WHERE o."eventId" IN (SELECT "id" FROM ev)
+    ),
+    sold AS (
+      SELECT DISTINCT t."seatId" FROM "Ticket" t
+      WHERE t."eventId" IN (SELECT "id" FROM ev) AND t."status" = 'VALID' AND t."seatId" IS NOT NULL
+    ),
+    held AS (
+      SELECT DISTINCT h."seatId" FROM "SeatHold" h
+      WHERE h."eventId" IN (SELECT "id" FROM ev) AND h."releasedAt" IS NULL
+        AND h."seatId" IS NOT NULL
+    ),
+    states AS (
+      SELECT sec."id" AS "sectionId", sec."position", ${SEAT_LEVEL_SQL} AS "levelId",
+             CASE WHEN off."seatId" IS NOT NULL THEN 'offSale'
+                  WHEN sold."seatId" IS NOT NULL THEN 'sold'
+                  WHEN held."seatId" IS NOT NULL THEN 'reserved'
+                  ELSE 'open' END AS state
+      FROM "Section" sec
+      JOIN "Seat" s ON s."sectionId" = sec."id"
+      JOIN "SeatRow" r ON r."id" = s."rowId"
+      LEFT JOIN off ON off."seatId" = s."id"
+      LEFT JOIN sold ON sold."seatId" = s."id"
+      LEFT JOIN held ON held."seatId" = s."id"
+      WHERE sec."layoutId" = ${layoutId}::uuid
+    )
+    SELECT st."sectionId"::text AS "sectionId", st."levelId"::text AS "levelId",
+           count(*) FILTER (WHERE st.state = 'open')::int AS "open",
+           count(*) FILTER (WHERE st.state = 'reserved')::int AS "reserved",
+           count(*) FILTER (WHERE st.state = 'sold')::int AS "sold",
+           count(*) FILTER (WHERE st.state = 'offSale')::int AS "offSale"
+    FROM states st
+    JOIN "PriceLevel" pl ON pl."id" = st."levelId"
+    GROUP BY st."sectionId", st."levelId", pl."rank"
+    ORDER BY min(st."position"), pl."rank"`;
+}
+
+/**
+ * Spec 042 FR-004 (research R8): one section's seats, rows front first, each with its resolved
+ * level and its state across the Season's events not cancelled, combined as
+ * `countSeasonSeatStates` does. Each seat is probed by its own id on the off-sale, ticket and hold
+ * indexes (`seatId`), so the cost follows the section's seats, not the events' sales. The caller
+ * checks that the section is of the Season's layout.
+ */
+export async function seasonSectionSeatStates(
+  db: Pick<Prisma.TransactionClient, '$queryRaw'>,
+  sectionId: string,
+  eventIds: readonly string[],
+): Promise<SectionSeatState[]> {
+  const ev = [...eventIds];
+  return db.$queryRaw<SectionSeatState[]>`
+    SELECT r."number" AS "row", r."label" AS "rowLabel", s."number" AS "seat", s."label",
+           s."x", s."y", ${SEAT_LEVEL_SQL}::text AS "levelId", s."accessible",
+           CASE WHEN EXISTS (
+                  SELECT 1 FROM "EventOffSaleSeat" o
+                  WHERE o."seatId" = s."id" AND o."eventId" = ANY(${ev}::uuid[]))
+                THEN 'offSale'
+                WHEN EXISTS (
+                  SELECT 1 FROM "Ticket" t
+                  WHERE t."seatId" = s."id" AND t."eventId" = ANY(${ev}::uuid[])
+                    AND t."status" = 'VALID')
+                THEN 'sold'
+                WHEN EXISTS (
+                  SELECT 1 FROM "SeatHold" h
+                  WHERE h."seatId" = s."id" AND h."eventId" = ANY(${ev}::uuid[])
+                    AND h."releasedAt" IS NULL)
+                THEN 'reserved'
+                ELSE 'open' END AS state
+    FROM "Section" sec
+    JOIN "SeatRow" r ON r."sectionId" = sec."id"
+    JOIN "Seat" s ON s."rowId" = r."id"
+    WHERE sec."id" = ${sectionId}::uuid
+    ORDER BY r."number", s."number"`;
+}

@@ -2379,7 +2379,6 @@ paths:
         second and the overview every 5 seconds while the page is visible). `404` for a
         general-admission Season, one with every event cancelled, or one the caller may not see.
       operationId: getSeasonVenueMap
-      x-planned: '042'
       x-required-roles: []
       responses:
         '200':
@@ -2411,7 +2410,6 @@ paths:
         Season not cancelled (open only if open at all of them, otherwise combined as
         `getSeasonVenueMap` says) and its pass price; `eventId` and `seq` as there.
       operationId: getSeasonVenueMapSection
-      x-planned: '042'
       x-required-roles: []
       responses:
         '200':
@@ -2437,7 +2435,6 @@ paths:
         Feature 042. The caller's live pass hold for the Season, so its countdown survives a
         reload; `404` when there is none.
       operationId: getMyPassHold
-      x-planned: '042'
       x-required-roles: [customer]
       responses:
         '200':
@@ -2484,7 +2481,6 @@ paths:
         The pass hold's reservations do not count against an event's single-ticket reservation:
         a customer may have one of each per event.
       operationId: holdSeasonSeat
-      x-planned: '042'
       x-required-roles: [customer]
       x-attempt-limit: HOLD
       requestBody:
@@ -2524,7 +2520,6 @@ paths:
         Feature 042. Ends the caller's live pass hold for the Season and every reservation in it,
         as a release (the 2-minute wait applies, as feature 033). `204` also when there is none.
       operationId: releaseSeasonSeat
-      x-planned: '042'
       x-required-roles: [customer]
       responses:
         '204': { description: Released, or nothing was held. }
@@ -2568,7 +2563,6 @@ paths:
         `holderName`) is `409 REQUEST_ID_REUSED`. Refused for a Season not on sale or past
         `salesEndAt` as `holdSeasonSeat`. One buy attempt (`x-attempt-limit: BUY`).
       operationId: buySeasonPass
-      x-planned: '042'
       x-required-roles: [customer]
       x-attempt-limit: BUY
       requestBody:
@@ -2602,7 +2596,6 @@ paths:
         Feature 042. The signed-in customer's passes, newest first, refunded ones included, each
         with its orders and tickets. The customer is the token's subject.
       operationId: listMyPasses
-      x-planned: '042'
       x-required-roles: [customer]
       responses:
         '200':

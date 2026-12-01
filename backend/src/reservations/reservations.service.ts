@@ -21,7 +21,18 @@ import {
 } from '../seating/seat-rules';
 import { ReservationInputDto } from './dto/reservation-input.dto';
 import { ReservationReleaseDto } from './dto/reservation-release.dto';
-import { closeRunOut, endHolds, fromHeld, liveHolds, seatsTaken } from './holds';
+import {
+  closeEndedPassHolds,
+  closeRunOut,
+  endHolds,
+  endPassHolds,
+  fromHeld,
+  liveHolds,
+  presaleRefusal,
+  presaleUntil,
+  seatsTaken,
+  waitingSeats,
+} from './holds';
 
 type Tx = Prisma.TransactionClient;
 type Db = PrismaService | Tx;
@@ -49,7 +60,7 @@ const isHoldCollision = (err: unknown): boolean =>
 const utcTime = (d: Date): string => `${d.toISOString().slice(11, 19)} UTC`;
 
 /**
- * Spec 015 US1 (research R5–R8): reserving seats for 5 minutes, adding to and releasing them, and
+ * Spec 015 US1 (research R5â€“R8): reserving seats for 5 minutes, adding to and releasing them, and
  * releasing them all on logout. Every write takes the event's row lock first, the lock orders take
  * (research R2), then closes run-out reservations (research R3). Seat changes are published only
  * after the transaction commits (research R9).
@@ -90,23 +101,31 @@ export class ReservationsService {
     eventId: string,
     dto: ReservationInputDto,
   ): Promise<Locked<{ status: HttpStatus.OK | HttpStatus.CREATED; reservation: Reservation }>> {
-    // 1. Lock, then close what has run out, so its seats are free for this request.
+    // 1. Lock, then close what has run out, so its seats are free for this request. Spec 042
+    //    (research R4): and the leftovers of pass holds that have ended.
     const event = await lockEvent(tx, eventId);
-    const freed = await closeRunOut(tx, eventId);
+    const freed = [
+      ...(await closeRunOut(tx, eventId)),
+      ...(await closeEndedPassHolds(tx, eventId)),
+    ];
 
     // 2. The event itself. Sales close by the database's clock (research R3).
     if (event.status === 'CANCELLED') throw eventCancelled(event.name);
     if (await salesClosed(tx, eventId)) {
       throw conflict('SALES_CLOSED', `Sales for ${event.name} closed when it ended.`);
     }
+    // Spec 042 FR-018: the Season's presale, after the cancelled and sales-closed refusals.
+    const presale = await presaleUntil(tx, eventId);
+    if (presale) throw presaleRefusal(event.name, presale);
     if (!event.reservedSeating) {
       throw badSeats('seats can only be reserved for an event with reserved seating');
     }
 
     // 3. The order's seat rules (seat-rules.ts), then this customer's active reservation.
+    // Spec 042 (research R3; 041 R7): this customer's single reservation, never a pass one.
     const holds = await liveHolds(tx, eventId);
     const active = await tx.seatReservation.findFirst({
-      where: { eventId, customerSub: principal.sub, endedAt: null },
+      where: { eventId, customerSub: principal.sub, endedAt: null, passHoldId: null },
     });
     const mine = active ? holds.filter((h) => h.reservationId === active.id) : [];
     // Spec 038 (research R10): any seats of the event on sale, of any levels; off sale is 409.
@@ -118,11 +137,14 @@ export class ReservationsService {
 
     // 4. Seats sold, or in another customer's reservation (FR-002). Before the wait, so a seat
     //    both taken and waiting is refused as taken, the truer reason (spec 033 research R4).
+    //    Spec 042 (research R3): a seat in any pass hold, the caller's own included, is taken.
     const sold = await soldSeats(tx, eventId, seats);
-    const others = holds.filter(
-      (h) => h.customerSub !== principal.sub && seats.some((s) => s.seatId === h.seatId),
-    );
-    if (sold.length > 0 || others.length > 0) throw seatsTaken(sold, others);
+    const named = holds.filter((h) => seats.some((s) => s.seatId === h.seatId));
+    const others = named.filter((h) => h.customerSub !== principal.sub);
+    const inMyPass = named.filter((h) => h.customerSub === principal.sub && h.passHoldId !== null);
+    if (sold.length > 0 || others.length > 0 || inMyPass.length > 0) {
+      throw seatsTaken(sold, others, inMyPass);
+    }
 
     // 5. The 2-minute wait on seats of this customer's recently ended reservations (FR-004a, as
     //    spec 033 FR-006 amends it; research R4).
@@ -174,12 +196,9 @@ export class ReservationsService {
 
   /**
    * Spec 033 FR-006 (research R4): a seat waits when it left one of this customer's reservations
-   * released, run out, or on logout, and that reservation ended less than 2 minutes ago; the wait
-   * runs from the reservation's end. A seat released from the still-active reservation is not
-   * blocked: it can be held again at once, into it. The bound on the hold's own release keeps the
-   * `(eventId, releasedAt)` index in use and is safe: a hold leaves its reservation at most 5
-   * minutes and one locking transaction (15 seconds) before the reservation ends, so a hold that
-   * can still block was released less than 7 minutes 15 seconds ago.
+   * released, run out, or on logout, less than 2 minutes ago (`waitingSeats`). A seat released
+   * from the still-active reservation is not blocked: it can be held again at once, into it. Spec
+   * 042 (research R3): single reservations only; a seat that left a pass hold doesn't wait here.
    */
   private async assertNoWait(
     tx: Tx,
@@ -187,29 +206,15 @@ export class ReservationsService {
     customerSub: string,
     seats: ResolvedSeat[],
   ): Promise<void> {
-    const recent = await tx.$queryRaw<
-      {
-        seatId: string | null;
-        seatSection: string;
-        seatRow: number;
-        seatNumber: number;
-        availableAt: Date;
-      }[]
-    >`
-      SELECT h."seatId"::text AS "seatId", h."seatSection", h."seatRow", h."seatNumber",
-             r."endedAt" + interval '2 minutes' AS "availableAt"
-      FROM "SeatHold" h JOIN "SeatReservation" r ON r."id" = h."reservationId"
-      WHERE h."eventId" = ${eventId}::uuid AND r."customerSub" = ${customerSub}
-        AND h."endReason" IN ('EXPIRED', 'RELEASED', 'LOGOUT')
-        AND h."releasedAt" > now() - interval '8 minutes'
-        AND r."endedAt" IS NOT NULL
-        AND now() < r."endedAt" + interval '2 minutes'`;
-    // Spec 038 (FR-025): by the seat itself.
-    const waiting = recent.filter((h) => seats.some((s) => s.seatId === h.seatId));
-    if (waiting.length === 0) return;
-    const labels = sortSeats(
-      waiting.map((h) => labelOf({ section: h.seatSection, row: h.seatRow, seat: h.seatNumber })),
+    const waiting = await waitingSeats(
+      tx,
+      eventId,
+      customerSub,
+      seats.map((s) => s.seatId),
+      'single',
     );
+    if (waiting.length === 0) return;
+    const labels = sortSeats(waiting.map(labelOf));
     const availableAt = new Date(Math.max(...waiting.map((h) => h.availableAt.getTime())));
     throw conflict(
       'SEAT_COOLDOWN',
@@ -260,9 +265,14 @@ export class ReservationsService {
   ): Promise<{ reservation: Reservation | null }> {
     const { result, changes } = await this.prisma.$transaction(async (tx) => {
       const event = await lockEvent(tx, eventId);
-      const freed = await closeRunOut(tx, eventId);
+      // Spec 042 (research R3, R4): leftovers of ended pass holds end too; the single
+      // reservation is the one released, never a pass one.
+      const freed = [
+        ...(await closeRunOut(tx, eventId)),
+        ...(await closeEndedPassHolds(tx, eventId)),
+      ];
       const active = await tx.seatReservation.findFirst({
-        where: { eventId, customerSub: principal.sub, endedAt: null },
+        where: { eventId, customerSub: principal.sub, endedAt: null, passHoldId: null },
       });
       const opened = await toChanges(tx, event.layoutId, fromHeld(freed), 'open');
       if (!active) {
@@ -301,11 +311,15 @@ export class ReservationsService {
     return result;
   }
 
-  /** Research R8: the caller's active reservations, for every event, newest first. */
+  /**
+   * Research R8: the caller's active reservations, for every event, newest first. Spec 042 (041
+   * R7): single reservations only; a pass hold never shows in the cart.
+   */
   listMine(principal: Principal): Promise<Reservation[]> {
     return loadReservations(
       this.prisma,
-      Prisma.sql`r."customerSub" = ${principal.sub} AND r."endedAt" IS NULL AND now() < r."expiresAt"`,
+      Prisma.sql`r."customerSub" = ${principal.sub} AND r."endedAt" IS NULL AND now() < r."expiresAt"
+                 AND r."passHoldId" IS NULL`,
     );
   }
 
@@ -314,6 +328,13 @@ export class ReservationsService {
    * time in event-id order, each in its own transaction under that event's lock.
    */
   async releaseAllMine(principal: Principal): Promise<{ released: number }> {
+    // Spec 042 research R2, R4: first the caller's live pass holds end whole, their rows locked in
+    // id order, in a transaction of their own that takes no event lock and commits before the
+    // loop (nothing may take an event lock while holding a pass hold row).
+    await this.prisma.$transaction(
+      (tx) => endPassHolds(tx, Prisma.sql`p."customerSub" = ${principal.sub}`),
+      LOCKING_TX,
+    );
     const events = await this.prisma.seatReservation.findMany({
       where: { customerSub: principal.sub, endedAt: null },
       select: { eventId: true },
@@ -326,11 +347,20 @@ export class ReservationsService {
         const { result, changes } = await this.prisma.$transaction(async (tx) => {
           const event = await lockEvent(tx, eventId);
           const freed = await closeRunOut(tx, eventId);
+          // Every live hold of the caller, single and pass, ends LOGOUT (the 2-minute wait
+          // applies, 033); only then other customers' leftovers of ended pass holds (spec 042
+          // R4), so the caller's pass seats are never ended CLOSED.
           const mine = (await liveHolds(tx, eventId)).filter(
             (h) => h.customerSub === principal.sub,
           );
           await endHolds(tx, eventId, mine, 'LOGOUT');
-          const opened = await toChanges(tx, event.layoutId, fromHeld([...freed, ...mine]), 'open');
+          const leftovers = await closeEndedPassHolds(tx, eventId);
+          const opened = await toChanges(
+            tx,
+            event.layoutId,
+            fromHeld([...freed, ...mine, ...leftovers]),
+            'open',
+          );
           return { result: mine.length, changes: await sequence(tx, eventId, opened) };
         }, LOCKING_TX);
         released += result;
@@ -366,7 +396,7 @@ async function loadReservation(db: Db, id: string): Promise<Reservation | null> 
 /**
  * Reservations as the API returns them (contracts/openapi.yaml `Reservation`), newest first, with
  * their live seats in layout order. `secondsLeft` is the database's (research R3), clamped to the
- * contract's 0–300 for a reservation made by a transaction that started after this one.
+ * contract's 0â€“300 for a reservation made by a transaction that started after this one.
  */
 async function loadReservations(db: Db, where: Prisma.Sql): Promise<Reservation[]> {
   const rows = await db.$queryRaw<

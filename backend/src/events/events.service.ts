@@ -6,7 +6,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import type { Location, Prisma } from '@prisma/client';
+import { Prisma, type Location } from '@prisma/client';
 import {
   DEFAULT_DOORS_BEFORE_START_MINUTES,
   DOORS_OPEN_MAX_BEFORE_START_MINUTES,
@@ -24,7 +24,7 @@ import { LOCKING_TX, lockEvent, ticketsSold } from '../common/event-lock';
 import { searchText } from '../common/search-text';
 import { lockVenueShared } from '../common/venue-lock';
 import { PrismaService } from '../prisma/prisma.service';
-import { closeHolds, closeRunOut, fromHeld } from '../reservations/holds';
+import { closeHolds, closeRunOut, endPassHolds, fromHeld } from '../reservations/holds';
 import { sequence, toChanges, type SeatMove } from '../seating/seat-changes';
 import {
   assertLayoutFree,
@@ -657,6 +657,15 @@ export class EventsService {
         ...fromHeld(await closeRunOut(tx, id)),
         ...fromHeld(await closeHolds(tx, id)),
       ];
+      // Spec 042 research R4 (FR-009): every live pass hold with a reservation for this event ends
+      // whole, at once, its rows locked in id order (R2), under this one event lock; its
+      // reservations for the Season's other events are left to their next locked path or the
+      // sweep (closeEndedPassHolds), so no other event lock is taken.
+      await endPassHolds(
+        tx,
+        Prisma.sql`EXISTS (SELECT 1 FROM "SeatReservation" er
+                           WHERE er."passHoldId" = p."id" AND er."eventId" = ${id}::uuid)`,
+      );
       const sold = await tx.ticket.findMany({
         where: { eventId: id, status: 'VALID', seatId: { not: null } },
         select: { seatId: true },
