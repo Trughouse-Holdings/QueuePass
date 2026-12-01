@@ -2,6 +2,7 @@
 // Backend's API, with the access token the app itself sent after a real sign-in on Keycloak's
 // page. No other credential, no direct-grant client, no bypass. Request shapes are the contract's
 // (contracts/openapi.yaml), through the generated types.
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -356,34 +357,72 @@ export const WOMENS_GAME_PRICES = {
 };
 
 /**
- * Spec 041: a seated Season on sale at the venue, on `layout`, of `events`, priced by level name
- * (`prices`), its pass sales ending at `salesEndAt`; created and put on sale through the API.
+ * Spec 041: a Season on sale at the venue, of `events`, its pass sales ending at `salesEndAt`;
+ * created and put on sale through the API. Seated on `layout`, priced by level name (`prices`);
+ * spec 042 (research R13): or general admission (`kind: 'ga'`), priced by ticket type name
+ * (`tierPrices`); `sport` and `team` (both `null` for a Season under Other; Basketball and "E2E
+ * Team" when left out) and `singleSalesOpenAt` (the presale's end; none when left out).
  */
 export async function seasonOnSale(
   api: Api,
   venue: Location,
   setup: {
     name: string;
-    layout: LayoutDetail;
     events: Event[];
-    prices: Record<string, string>;
     salesEndAt: Date;
-  },
+    sport?: Schemas['SeasonInput']['sport'];
+    team?: string | null;
+    singleSalesOpenAt?: Date | null;
+    maxPassesPerCustomer?: number | null;
+  } & (
+    | { kind?: 'seated'; layout: LayoutDetail; prices: Record<string, string> }
+    | { kind: 'ga'; tierPrices: Record<string, string> }
+  ),
 ): Promise<Season> {
+  const sport = setup.sport === undefined ? 'BASKETBALL' : setup.sport;
+  const team = setup.team === undefined ? (sport === null ? null : 'E2E Team') : setup.team;
   const draft = await api.call<Season>('POST', '/seasons', {
     name: setup.name,
-    sport: 'BASKETBALL',
-    team: 'E2E Team',
+    sport,
+    team,
     locationId: venue.id,
-    layoutId: setup.layout.id,
+    layoutId: setup.kind === 'ga' ? null : setup.layout.id,
     salesEndAt: zoned(setup.salesEndAt, venue.timeZone),
-    singleSalesOpenAt: null,
-    maxPassesPerCustomer: null,
+    singleSalesOpenAt: setup.singleSalesOpenAt
+      ? zoned(setup.singleSalesOpenAt, venue.timeZone)
+      : null,
+    maxPassesPerCustomer: setup.maxPassesPerCustomer ?? null,
     eventIds: setup.events.map((e) => e.id),
-    prices: Object.entries(setup.prices).map(([level, price]) => ({
-      levelId: levelOf(setup.layout, level).id,
-      price,
-    })),
+    prices:
+      setup.kind === 'ga'
+        ? Object.entries(setup.tierPrices).map(([tierName, price]) => ({ tierName, price }))
+        : Object.entries(setup.prices).map(([level, price]) => ({
+            levelId: levelOf(setup.layout, level).id,
+            price,
+          })),
   } satisfies Schemas['SeasonInput']);
   return api.call<Season>('POST', `/seasons/${draft.id}/publish`);
+}
+
+/** Spec 042 (research R13): a customer's pass hold of one seat, for set-up. */
+export function holdPassSeat(
+  api: Api,
+  season: Season,
+  seat: SeatChoice,
+): Promise<Schemas['PassHold']> {
+  return api.call<Schemas['PassHold']>('POST', `/seasons/${season.id}/pass-hold`, {
+    seat,
+  } satisfies Schemas['PassHoldInput']);
+}
+
+/** Spec 042 (research R13): a customer's pass purchase, for set-up (seated: from their hold). */
+export function buyPass(
+  api: Api,
+  season: Season,
+  pass: { holderName: string; tierName?: string },
+): Promise<Schemas['SeasonPass']> {
+  return api.call<Schemas['SeasonPass']>('POST', `/seasons/${season.id}/passes`, {
+    ...pass,
+    requestId: randomUUID(),
+  } satisfies Schemas['SeasonPassInput']);
 }

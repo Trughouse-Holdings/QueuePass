@@ -47,3 +47,11 @@ export const OUTAGE_PLACE: Place = {
 export function startsInHours(h: number): Date {
   return new Date(Math.floor((Date.now() + h * 3_600_000) / 60_000) * 60_000);
 }
+
+/**
+ * Spec 042 (research R16): the first whole minute at least `aheadMs` from now. Event and Season
+ * times go to the API on a whole minute (`zoned`), so "a few seconds from now" is this.
+ */
+export function nextMinute(aheadMs = 10_000): Date {
+  return new Date(Math.ceil((Date.now() + aheadMs) / 60_000) * 60_000);
+}
