@@ -792,7 +792,7 @@ describe('Demo reset (spec 029)', () => {
     // Fix #179 (research R15): an ANALYZE while an import's seats are uncommitted records `Seat` as
     // nearly empty, and the layout reads planned from that took seconds each (a 90 s reset in CI).
     // Here another client analyzes the seat tables every 200 ms, as autovacuum may at any moment;
-    // the reset still keeps SC-002's time. A reset alone ends by analyzing what it loaded.
+    // the reset still keeps the 30 s limit (R9). A reset alone ends by analyzing what it loaded.
     it('leaves the statistics counting what it loaded (#179)', async () => {
       await reset();
       const seats = await ctx.prisma.seat.count();
